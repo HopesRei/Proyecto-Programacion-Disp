@@ -4,23 +4,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.tooling.preview.PreviewScreenSizes
 import com.example.proyectofinal.ui.theme.ProyectofinalTheme
+import com.example.proyectofinal.ui.login.LoginScreen
+import com.example.proyectofinal.ui.login.RegisterScreen
+import com.example.proyectofinal.ui.main.MainDashboardScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,58 +24,58 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@PreviewScreenSizes
+enum class AuthState {
+    LOGIN,
+    REGISTER,
+    MAIN
+}
+
 @Composable
 fun ProyectofinalApp() {
-    var currentDestination by rememberSaveable { mutableStateOf(AppDestinations.HOME) }
+    var authState by rememberSaveable { mutableStateOf(AuthState.LOGIN) }
+    var currentUser by rememberSaveable { mutableStateOf<String?>(null) }
 
-    NavigationSuiteScaffold(
-        navigationSuiteItems = {
-            AppDestinations.entries.forEach {
-                item(
-                    icon = {
-                        Icon(
-                            painterResource(it.icon),
-                            contentDescription = it.label
-                        )
-                    },
-                    label = { Text(it.label) },
-                    selected = it == currentDestination,
-                    onClick = { currentDestination = it }
-                )
-            }
+    when (authState) {
+        AuthState.LOGIN -> {
+            LoginScreen(
+                onLoginSuccess = { user ->
+                    currentUser = user
+                    authState = AuthState.MAIN
+                },
+                onGuestLogin = {
+                    currentUser = "Invitado"
+                    authState = AuthState.MAIN
+                },
+                onRegisterClick = { authState = AuthState.REGISTER }
+            )
         }
-    ) {
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            Greeting(
-                name = "Android",
-                modifier = Modifier.padding(innerPadding)
+        AuthState.REGISTER -> {
+            RegisterScreen(
+                onRegisterSuccess = { user ->
+                    currentUser = user
+                    authState = AuthState.MAIN
+                },
+                onBackToLogin = { authState = AuthState.LOGIN }
+            )
+        }
+        AuthState.MAIN -> {
+            MainDashboardScreen(
+                currentUser = currentUser,
+                onLogout = {
+                    currentUser = null
+                    authState = AuthState.LOGIN
+                },
+                onGoToLogin = { authState = AuthState.LOGIN },
+                onGoToRegister = { authState = AuthState.REGISTER }
             )
         }
     }
 }
 
-enum class AppDestinations(
-    val label: String,
-    val icon: Int,
-) {
-    HOME("Home", R.drawable.ic_home),
-    FAVORITES("Favorites", R.drawable.ic_favorite),
-    PROFILE("Profile", R.drawable.ic_account_box),
-}
-
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
 @Preview(showBackground = true)
 @Composable
-fun GreetingPreview() {
+fun MainAppPreview() {
     ProyectofinalTheme {
-        Greeting("Android")
+        LoginScreen(onLoginSuccess = {}, onGuestLogin = {}, onRegisterClick = {})
     }
 }
