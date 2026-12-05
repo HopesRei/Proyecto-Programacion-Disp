@@ -159,7 +159,10 @@ fun RegisterScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             TextButton(
-                onClick = onBackToLogin,
+                onClick = {
+                    viewModel.clearFields()
+                    onBackToLogin()
+                },
                 enabled = !isLoading
             ) {
                 Text("Volver al Login")

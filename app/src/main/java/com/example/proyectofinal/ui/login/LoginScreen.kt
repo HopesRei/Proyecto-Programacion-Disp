@@ -102,7 +102,10 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
-                onClick = onRegisterClick,
+                onClick = {
+                    viewModel.clearFields()
+                    onRegisterClick()
+                },
                 enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {

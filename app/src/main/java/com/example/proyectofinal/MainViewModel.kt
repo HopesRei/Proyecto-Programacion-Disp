@@ -3,6 +3,8 @@ package com.example.proyectofinal
 import androidx.lifecycle.ViewModel
 import com.example.proyectofinal.data.DefaultFirebaseConnectionRepository
 import com.example.proyectofinal.data.FirebaseConnectionRepository
+import com.example.proyectofinal.data.FirebaseUserRepository
+import com.example.proyectofinal.data.UserRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -23,7 +25,8 @@ data class MainUiState(
 )
 
 class MainViewModel @JvmOverloads constructor(
-    private val connectionRepository: FirebaseConnectionRepository = DefaultFirebaseConnectionRepository()
+    private val connectionRepository: FirebaseConnectionRepository = DefaultFirebaseConnectionRepository(),
+    private val userRepository: UserRepository = FirebaseUserRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -78,6 +81,7 @@ class MainViewModel @JvmOverloads constructor(
     }
 
     fun onLogout() {
+        userRepository.logout()
         _uiState.update {
             it.copy(
                 currentUser = null,

@@ -96,7 +96,7 @@ class RegisterViewModel @JvmOverloads constructor(
 
     fun register(onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
-        val mail = _email.value.trim()
+        val mail = _email.value.trim().lowercase()
         val pass = _password.value
         val confirmPass = _confirmPassword.value
 
@@ -105,21 +105,50 @@ class RegisterViewModel @JvmOverloads constructor(
             return
         }
 
+        if (userRepository.isUsernameTaken(user)) {
+            _usernameError.value = "Nombre no disponible / Nombre ya en uso"
+        }
+        if (userRepository.isEmailRegistered(mail)) {
+            _emailError.value = "El correo ya está registrado"
+        }
+
         if (_usernameError.value != null || _emailError.value != null || _passwordError.value != null || _confirmPasswordError.value != null) {
             _generalError.value = "Por favor, corrija los errores en el formulario"
             return
         }
 
         _isLoading.value = true
+        _generalError.value = null
 
         userRepository.register(
             username = user,
             email = mail,
             password = pass,
             onSuccess = { registeredUser ->
-                _isLoading.value = false
+                clearFields()
                 onSuccess(registeredUser)
+            },
+            onError = { error ->
+                _isLoading.value = false
+                when {
+                    error.contains("correo", ignoreCase = true) -> _emailError.value = error
+                    error.contains("nombre", ignoreCase = true) -> _usernameError.value = error
+                    else -> _generalError.value = error
+                }
             }
         )
+    }
+
+    fun clearFields() {
+        _username.value = ""
+        _email.value = ""
+        _password.value = ""
+        _confirmPassword.value = ""
+        _usernameError.value = null
+        _emailError.value = null
+        _passwordError.value = null
+        _confirmPasswordError.value = null
+        _generalError.value = null
+        _isLoading.value = false
     }
 }

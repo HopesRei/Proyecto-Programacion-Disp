@@ -35,7 +35,7 @@ class LoginViewModel @JvmOverloads constructor(
 
     fun validateAndLogin(onSuccess: (String) -> Unit) {
         val currentEmail = _email.value.trim()
-        val currentPassword = _password.value.trim()
+        val currentPassword = _password.value
 
         if (currentEmail.isEmpty() || currentPassword.isEmpty()) {
             _errorMessage.value = "Campo obligatorio vacío"
@@ -49,7 +49,7 @@ class LoginViewModel @JvmOverloads constructor(
             identifier = currentEmail,
             password = currentPassword,
             onSuccess = { user ->
-                _isLoading.value = false
+                clearFields()
                 onSuccess(user)
             },
             onError = { error ->
@@ -60,6 +60,14 @@ class LoginViewModel @JvmOverloads constructor(
     }
 
     fun loginAsGuest(onGuestSuccess: () -> Unit) {
+        clearFields()
         onGuestSuccess()
+    }
+
+    fun clearFields() {
+        _email.value = ""
+        _password.value = ""
+        _errorMessage.value = null
+        _isLoading.value = false
     }
 }
