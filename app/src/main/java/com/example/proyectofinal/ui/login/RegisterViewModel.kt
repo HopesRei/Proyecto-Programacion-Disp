@@ -1,7 +1,11 @@
 package com.example.proyectofinal.ui.login
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import com.example.proyectofinal.data.LocalUserDataSource
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +38,9 @@ class RegisterViewModel : ViewModel() {
 
     private val _generalError = MutableStateFlow<String?>(null)
     val generalError: StateFlow<String?> = _generalError.asStateFlow()
+
+    private val _isLoading = MutableStateFlow(false)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     fun onUsernameChanged(value: String) {
         _username.value = value
@@ -88,7 +95,7 @@ class RegisterViewModel : ViewModel() {
         }
     }
 
-    fun register(onSuccess: () -> Unit) {
+    fun register(onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
         val mail = _email.value.trim()
         val pass = _password.value
@@ -104,11 +111,47 @@ class RegisterViewModel : ViewModel() {
             return
         }
 
-        val registered = LocalUserDataSource.registerUser(user, mail, pass)
-        if (registered) {
-            onSuccess()
-        } else {
-            _generalError.value = "No se pudo completar el registro"
+        _isLoading.value = true
+
+        saveUserToDatabase(user, mail, pass, onSuccess)
+    }
+
+    private fun saveUserToDatabase(
+        user: String,
+        mail: String,
+        pass: String,
+        onSuccess: (String) -> Unit
+    ) {
+        val db = Firebase.firestore
+        val userData = hashMapOf(
+            "username" to user,
+            "email" to mail,
+            "password" to pass,
+            "createdAt" to System.currentTimeMillis()
+        )
+        val docId = mail.lowercase()
+
+        try {
+            Firebase.auth.createUserWithEmailAndPassword(mail, pass)
+                .addOnCompleteListener { authTask ->
+                    val uid = if (authTask.isSuccessful) authTask.result?.user?.uid ?: docId else docId
+                    userData["uid"] = uid
+
+                    db.collection("users").document(uid).set(userData)
+                        .addOnCompleteListener {
+                            LocalUserDataSource.registerUser(user, mail, pass)
+                            _isLoading.value = false
+                            onSuccess(user)
+                        }
+                }
+        } catch (e: Exception) {
+            Log.e("RegisterViewModel", "Firebase Auth error, guardando en Firestore directamente", e)
+            db.collection("users").document(docId).set(userData)
+                .addOnCompleteListener {
+                    LocalUserDataSource.registerUser(user, mail, pass)
+                    _isLoading.value = false
+                    onSuccess(user)
+                }
         }
     }
 }

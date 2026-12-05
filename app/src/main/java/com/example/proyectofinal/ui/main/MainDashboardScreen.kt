@@ -1,10 +1,12 @@
 package com.example.proyectofinal.ui.main
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -14,7 +16,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.proyectofinal.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -27,7 +32,16 @@ data class StudyDocument(
     val subject: String,
     val professor: String,
     val uploader: String,
+    val type: String, // "Apuntes", "Exámenes", "Contenido"
+    val timeAgo: String,
     val isSynced: Boolean
+)
+
+data class CareerItem(
+    val code: String,
+    val name: String,
+    val modality: String,
+    val category: String
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -38,24 +52,39 @@ fun MainDashboardScreen(
     onGoToLogin: () -> Unit,
     onGoToRegister: () -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0: Inicio, 1: Buscar, 2: Mis archivos, 3: Perfil
+    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0: Inicio, 1: Carreras, 2: Buscar, 3: Mis archivos, 4: Perfil
+    var selectedCareer by rememberSaveable { mutableStateOf<String?>(null) } // For career detail view
+    var selectedFilterType by rememberSaveable { mutableStateOf("Todo") } // "Todo", "Apuntes", "Exámenes", "Contenido"
     var showUploadDialog by rememberSaveable { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val careers = listOf(
+        CareerItem("AI", "Licenciatura en Administración Industrial", "Escolarizada", "CIENCIAS SOCIALES Y ADMINISTRATIVAS"),
+        CareerItem("II", "Ingeniería en Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
+        CareerItem("IT", "Ingeniería en Transporte", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
+        CareerItem("IF", "Ingeniería Ferroviaria", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
+        CareerItem("IN", "Ingeniería Industrial", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
+        CareerItem("CI", "Licenciatura en Ciencias de la Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS")
+    )
+
     val documents = remember {
         mutableStateListOf(
-            StudyDocument(1, "Guía de Integrales Indefinidas", "Ejercicios resueltos paso a paso", "Ingeniería", "Cálculo I", "Dr. Juan Pérez", "admin@gmail.com", true),
-            StudyDocument(2, "Apuntes de Estructuras de Datos", "Árboles binarios y Grafos", "Ingeniería", "Programación Avanzada", "Dra. María Gómez", "alumno1@gmail.com", false)
+            StudyDocument(1, "Resumen Unidad 2: Bases de Datos", "Bases de Datos - @maria_g", "Ingeniería en Informática", "Bases de Datos", "Dr. Juan Pérez", "@maria_g", "Apuntes", "hace 2 h", true),
+            StudyDocument(2, "Temas del extra de Programación", "Programación Avanzada - @luis_r", "Ingeniería en Informática", "Programación Avanzada", "Dra. María Gómez", "@luis_r", "Exámenes", "hace 5 h", false),
+            StudyDocument(3, "Presentación: Modelo OSI explicado", "Redes de Computadoras - @diego_t", "Ingeniería en Informática", "Redes de Computadoras", "Dr. Carlos Ruiz", "@diego_t", "Contenido", "ayer", true),
+            StudyDocument(4, "Guía de Cálculo Integral resuelta", "Cálculo Integral - @ana_p", "Licenciatura en Ciencias de la Informática", "Cálculo Integral", "Dra. Sofia Lopez", "@ana_p", "Apuntes", "hace 2 d", true),
+            StudyDocument(5, "Reactivos de Estructuras de Datos", "Estructuras de Datos - @karla_m", "Ingeniería en Informática", "Estructuras de Datos", "Dr. Juan Pérez", "@karla_m", "Exámenes", "hace 1 d", true)
         )
     }
 
     var title by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
-    var career by rememberSaveable { mutableStateOf("Ingeniería") }
+    var career by rememberSaveable { mutableStateOf("Ingeniería en Informática") }
     var subject by rememberSaveable { mutableStateOf("Cálculo I") }
     var professor by rememberSaveable { mutableStateOf("Dr. Juan Pérez") }
+    var docType by rememberSaveable { mutableStateOf("Apuntes") }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val triggerSync = {
@@ -74,7 +103,20 @@ fun MainDashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Repositorio Académico") },
+                title = {
+                    if (selectedTab == 1 && selectedCareer != null) {
+                        Text(selectedCareer!!)
+                    } else {
+                        Text("Repositorio Académico")
+                    }
+                },
+                navigationIcon = {
+                    if (selectedTab == 1 && selectedCareer != null) {
+                        IconButton(onClick = { selectedCareer = null }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar")
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = { triggerSync() }) {
                         Icon(
@@ -90,27 +132,41 @@ fun MainDashboardScreen(
             NavigationBar {
                 NavigationBarItem(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = { selectedTab = 0; selectedCareer = null },
                     icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Inicio") },
-                    label = { Text("Inicio") }
+                    label = { Text("Inicio", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(painterResource(R.drawable.ic_favorite), contentDescription = "Buscar") },
-                    label = { Text("Buscar") }
+                    onClick = { selectedTab = 1; selectedCareer = null },
+                    icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Carreras") },
+                    label = { Text("Carreras", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Mis archivos") },
-                    label = { Text("Mis archivos") }
+                    onClick = { selectedTab = 2; selectedCareer = null },
+                    icon = { Icon(painterResource(R.drawable.ic_favorite), contentDescription = "Buscar") },
+                    label = { Text("Buscar", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
+                    onClick = { selectedTab = 3; selectedCareer = null },
+                    icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Mis archivos") },
+                    label = {
+                        Text(
+                            text = "Mis archivos",
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4; selectedCareer = null },
                     icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Perfil") },
-                    label = { Text("Perfil") }
+                    label = { Text("Perfil", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
             }
         },
@@ -146,6 +202,90 @@ fun MainDashboardScreen(
                     }
                 }
                 1 -> {
+                    if (selectedCareer == null) {
+                        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            val grouped = careers.groupBy { it.category }
+                            grouped.forEach { (category, itemsList) ->
+                                item {
+                                    Text(
+                                        text = category,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
+                                items(itemsList) { careerItem ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedCareer = careerItem.name },
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier.size(48.dp),
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(careerItem.code, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(16.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(careerItem.name, style = MaterialTheme.typography.titleMedium)
+                                                Text(careerItem.modality, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text(">", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                            Text("Foros de discusión", style = MaterialTheme.typography.titleLarge)
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            val filters = listOf("Todo", "Apuntes", "Exámenes", "Contenido")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                filters.forEach { filter ->
+                                    FilterChip(
+                                        selected = selectedFilterType == filter,
+                                        onClick = { selectedFilterType = filter },
+                                        label = { Text(filter) }
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            val careerDocs = documents.filter { it.career.equals(selectedCareer, ignoreCase = true) }
+                            val filteredDocs = if (selectedFilterType == "Todo") {
+                                careerDocs
+                            } else {
+                                careerDocs.filter { it.type.equals(selectedFilterType, ignoreCase = true) }
+                            }
+
+                            if (filteredDocs.isEmpty()) {
+                                Text("No hay documentos en esta categoría.")
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(filteredDocs) { doc ->
+                                        MockupDocumentCard(doc)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                2 -> {
                     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                         Text("Buscar Apuntes y Guías", style = MaterialTheme.typography.headlineSmall)
                         Spacer(modifier = Modifier.height(12.dp))
@@ -168,9 +308,14 @@ fun MainDashboardScreen(
                         }
                     }
                 }
-                2 -> {
+                3 -> {
                     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Text("Mis Archivos Subidos", style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = "Mis Archivos Subidos",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
                         val activeUser = currentUser ?: "Invitado"
                         val myDocs = documents.filter { it.uploader.equals(activeUser, ignoreCase = true) || activeUser == "Invitado" }
@@ -185,7 +330,7 @@ fun MainDashboardScreen(
                         }
                     }
                 }
-                3 -> {
+                4 -> {
                     val isGuest = currentUser == null || currentUser.equals("Invitado", ignoreCase = true)
                     val displayName = if (isGuest) "Invitado" else currentUser.toString()
                     val displayHandle = if (isGuest) "@invitado" else "@${currentUser?.substringBefore("@") ?: "usuario"}"
@@ -301,7 +446,7 @@ fun MainDashboardScreen(
                         OutlinedTextField(
                             value = career,
                             onValueChange = { career = it },
-                            label = { Text("Carrera") },
+                            label = { Text("Carrera (ej. Ingeniería en Informática)") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
@@ -314,6 +459,12 @@ fun MainDashboardScreen(
                             value = professor,
                             onValueChange = { professor = it },
                             label = { Text("Profesor") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = docType,
+                            onValueChange = { docType = it },
+                            label = { Text("Tipo (Apuntes, Exámenes, Contenido)") },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -331,6 +482,8 @@ fun MainDashboardScreen(
                                         subject = subject,
                                         professor = professor,
                                         uploader = currentUser ?: "Invitado",
+                                        type = docType,
+                                        timeAgo = "hace un momento",
                                         isSynced = false
                                     )
                                 )
@@ -349,6 +502,32 @@ fun MainDashboardScreen(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+fun MockupDocumentCard(doc: StudyDocument) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Badge(
+                containerColor = when (doc.type) {
+                    "Apuntes" -> MaterialTheme.colorScheme.primaryContainer
+                    "Exámenes" -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.secondaryContainer
+                }
+            ) {
+                Text(doc.type, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(doc.title, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(doc.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("12 respuestas · ${doc.timeAgo}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

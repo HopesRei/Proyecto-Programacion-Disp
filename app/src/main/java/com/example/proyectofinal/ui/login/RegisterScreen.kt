@@ -26,6 +26,7 @@ fun RegisterScreen(
     val passwordError by viewModel.passwordError.collectAsState()
     val confirmPasswordError by viewModel.confirmPasswordError.collectAsState()
     val generalError by viewModel.generalError.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -50,6 +51,7 @@ fun RegisterScreen(
                 label = { Text("Nombre de usuario") },
                 singleLine = true,
                 isError = usernameError != null,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
             if (usernameError != null) {
@@ -70,6 +72,7 @@ fun RegisterScreen(
                 label = { Text("Correo electrónico (ej. usuario@gmail.com)") },
                 singleLine = true,
                 isError = emailError != null,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
             if (emailError != null) {
@@ -91,6 +94,7 @@ fun RegisterScreen(
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 isError = passwordError != null,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
             if (passwordError != null) {
@@ -112,6 +116,7 @@ fun RegisterScreen(
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 isError = confirmPasswordError != null,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
             if (confirmPasswordError != null) {
@@ -136,16 +141,26 @@ fun RegisterScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
-                onClick = { viewModel.register { onRegisterSuccess(username) } },
+                onClick = { viewModel.register { user -> onRegisterSuccess(user) } },
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Registrar")
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Registrar")
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             TextButton(
-                onClick = onBackToLogin
+                onClick = onBackToLogin,
+                enabled = !isLoading
             ) {
                 Text("Volver al Login")
             }

@@ -32,6 +32,7 @@ fun LoginScreen(
     val email by viewModel.email.collectAsState()
     val password by viewModel.password.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -53,8 +54,9 @@ fun LoginScreen(
             OutlinedTextField(
                 value = email,
                 onValueChange = { viewModel.onEmailChanged(it) },
-                label = { Text("Correo electrónico") },
+                label = { Text("Correo electrónico o Usuario") },
                 singleLine = true,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -66,6 +68,7 @@ fun LoginScreen(
                 label = { Text("Contraseña") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -81,16 +84,26 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
-                onClick = { viewModel.validateAndLogin { onLoginSuccess(email) } },
+                onClick = { viewModel.validateAndLogin { user -> onLoginSuccess(user) } },
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Ingresar")
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Ingresar")
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
                 onClick = onRegisterClick,
+                enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Crear cuenta")
@@ -99,7 +112,8 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             TextButton(
-                onClick = onGuestLogin
+                onClick = onGuestLogin,
+                enabled = !isLoading
             ) {
                 Text("Continuar como Invitado")
             }
