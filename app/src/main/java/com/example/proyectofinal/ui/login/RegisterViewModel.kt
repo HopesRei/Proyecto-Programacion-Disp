@@ -1,5 +1,8 @@
 package com.example.proyectofinal.ui.login
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.ViewModel
 import com.example.proyectofinal.data.FirebaseUserRepository
 import com.example.proyectofinal.data.UserRepository
@@ -109,7 +112,7 @@ class RegisterViewModel @JvmOverloads constructor(
         }
     }
 
-    fun register(context: Context, onSuccess: (String) -> Unit) {
+    fun register(context: Context? = null, onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
         val mail = _email.value.trim().lowercase()
         val pass = _password.value

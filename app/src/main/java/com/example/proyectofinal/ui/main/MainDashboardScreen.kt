@@ -33,6 +33,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.proyectofinal.R
 import com.example.proyectofinal.model.StudyDocument
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
