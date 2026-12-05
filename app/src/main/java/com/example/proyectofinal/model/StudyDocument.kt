@@ -13,5 +13,6 @@ data class StudyDocument(
     val isSynced: Boolean,
     val fileUri: String? = null,
     val fileName: String? = null,
-    val fileSize: String? = null
+    val fileSize: String? = null,
+    val fileBase64: String? = null
 )

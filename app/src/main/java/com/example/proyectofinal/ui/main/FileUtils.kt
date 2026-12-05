@@ -2,11 +2,15 @@ package com.example.proyectofinal.ui.main
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
 import com.example.proyectofinal.model.StudyDocument
 import java.io.File
@@ -87,12 +91,74 @@ fun persistSelectedDocument(context: Context, uri: Uri): PersistedFileResult {
     )
 }
 
+fun compressImageUriToBase64(context: Context, uri: Uri, maxSizeKb: Int = 800): String? {
+    return runCatching {
+        val inputStream = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+        val bitmap = BitmapFactory.decodeStream(inputStream)
+        inputStream.close()
+
+        if (bitmap == null) return@runCatching null
+
+        val maxDimension = 1200
+        val width = bitmap.width
+        val height = bitmap.height
+        val scaledBitmap = if (width > maxDimension || height > maxDimension) {
+            val ratio = width.toFloat() / height.toFloat()
+            val newWidth = if (width > height) maxDimension else (maxDimension * ratio).toInt()
+            val newHeight = if (width > height) (maxDimension / ratio).toInt() else maxDimension
+            Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+        } else {
+            bitmap
+        }
+
+        val outputStream = ByteArrayOutputStream()
+        var quality = 80
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, outputStream)
+
+        while (outputStream.size() > maxSizeKb * 1024 && quality > 20) {
+            outputStream.reset()
+            quality -= 15
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, outputStream)
+        }
+
+        val bytes = outputStream.toByteArray()
+        if (scaledBitmap != bitmap) {
+            scaledBitmap.recycle()
+        }
+        bitmap.recycle()
+
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }.getOrNull()
+}
+
+fun decodeBase64ToFile(context: Context, base64Str: String, fileName: String): File? {
+    return runCatching {
+        val bytes = Base64.decode(base64Str, Base64.DEFAULT)
+        val cacheDir = File(context.cacheDir, "downloaded_docs").apply { mkdirs() }
+        val targetFile = File(cacheDir, fileName)
+        targetFile.writeBytes(bytes)
+        targetFile
+    }.getOrNull()
+}
+
 fun downloadDocument(context: Context, doc: StudyDocument) {
-    val rawUri = doc.fileUri
+    val base64 = doc.fileBase64
+    val fileToOpen = if (!base64.isNullOrBlank()) {
+        decodeBase64ToFile(context, base64, doc.fileName ?: "documento.jpg")
+    } else {
+        null
+    }
+
+    val rawUri = if (fileToOpen != null) {
+        Uri.fromFile(fileToOpen).toString()
+    } else {
+        doc.fileUri
+    }
+
     if (rawUri.isNullOrBlank()) {
         Toast.makeText(
             context,
-            "Este documento de muestra no tiene un archivo adjunto disponible para abrir.",
+            "Este documento no tiene un archivo adjunto disponible para abrir.",
             Toast.LENGTH_LONG
         ).show()
         return
@@ -100,12 +166,12 @@ fun downloadDocument(context: Context, doc: StudyDocument) {
 
     try {
         val parsedUri = Uri.parse(rawUri)
-        val (shareableUri, mimeType) = if (parsedUri.scheme == "file" || rawUri.startsWith("/")) {
-            val file = File(parsedUri.path ?: rawUri)
+        val (shareableUri, mimeType) = if (parsedUri.scheme == "file" || rawUri.startsWith("/") || fileToOpen != null) {
+            val file = fileToOpen ?: File(parsedUri.path ?: rawUri)
             if (!file.exists()) {
                 Toast.makeText(
                     context,
-                    "El archivo \"${doc.fileName ?: doc.title}\" ya no se encuentra disponible en el dispositivo.",
+                    "El archivo \"${doc.fileName ?: doc.title}\" ya no se encuentra disponible.",
                     Toast.LENGTH_LONG
                 ).show()
                 return

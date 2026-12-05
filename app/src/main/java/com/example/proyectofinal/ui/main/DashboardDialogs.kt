@@ -334,6 +334,7 @@ fun UploadDocumentDialog(
     var selectedFileUri by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileSize by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFileBase64 by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -349,6 +350,16 @@ fun UploadDocumentDialog(
             selectedFileUri = persisted.uriString
             selectedFileName = persisted.fileName
             selectedFileSize = persisted.fileSize
+
+            val lowerName = persisted.fileName.lowercase(java.util.Locale.US)
+            if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png")) {
+                selectedFileBase64 = compressImageUriToBase64(context, uri)
+                if (selectedFileBase64 != null) {
+                    Toast.makeText(context, "Imagen optimizada para Firestore (sin Storage)", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                selectedFileBase64 = null
+            }
             Toast.makeText(context, "Archivo adjuntado: ${persisted.fileName}", Toast.LENGTH_SHORT).show()
         }
     }
@@ -441,7 +452,8 @@ fun UploadDocumentDialog(
                                 isSynced = false,
                                 fileUri = selectedFileUri,
                                 fileName = selectedFileName ?: "documento.pdf",
-                                fileSize = selectedFileSize ?: "Tamaño desconocido"
+                                fileSize = selectedFileSize ?: "Tamaño desconocido",
+                                fileBase64 = selectedFileBase64
                             )
                         )
                     }

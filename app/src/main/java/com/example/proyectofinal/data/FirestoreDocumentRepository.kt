@@ -232,7 +232,8 @@ class FirestoreDocumentRepository(
             "isSynced" to true,
             "fileUri" to doc.fileUri,
             "fileName" to doc.fileName,
-            "fileSize" to doc.fileSize
+            "fileSize" to doc.fileSize,
+            "fileBase64" to doc.fileBase64
         )
         Firebase.firestore.collection(COLLECTION_DOCUMENTS)
             .document(doc.id.toString())
@@ -257,7 +258,8 @@ class FirestoreDocumentRepository(
                 isSynced = true,
                 fileUri = doc.getString("fileUri"),
                 fileName = doc.getString("fileName"),
-                fileSize = doc.getString("fileSize")
+                fileSize = doc.getString("fileSize"),
+                fileBase64 = doc.getString("fileBase64")
             )
         }
     }
