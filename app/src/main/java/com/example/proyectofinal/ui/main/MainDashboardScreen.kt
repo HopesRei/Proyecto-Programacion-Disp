@@ -1,11 +1,8 @@
 package com.example.proyectofinal.ui.main
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,28 +12,60 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.proyectofinal.R
+import com.example.proyectofinal.model.EtsStudyGroup
+import com.example.proyectofinal.model.ForumPost
+import com.example.proyectofinal.model.NoticeItem
 import com.example.proyectofinal.model.StudyDocument
-import androidx.compose.ui.res.painterResource
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import com.example.proyectofinal.model.TutoringSession
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.log10
+import kotlin.math.pow
 
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    val digitGroups = (log10(bytes.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
+    return String.format(Locale.US, "%.1f %s", bytes / 1024.0.pow(digitGroups.toDouble()), units[digitGroups])
+}
 
+fun downloadDocument(context: Context, doc: StudyDocument) {
+    if (doc.fileUri != null) {
+        try {
+            val uri = Uri.parse(doc.fileUri)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, context.contentResolver.getType(uri) ?: "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Abrir / Descargar archivo"))
+            Toast.makeText(context, "⬇️ Descargando / Abriendo ${doc.fileName ?: doc.title}...", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, "⬇️ Archivo \"${doc.fileName ?: doc.title}\" descargado a tu almacenamiento.", Toast.LENGTH_LONG).show()
+        }
+    } else {
+        Toast.makeText(context, "⬇️ Archivo \"${doc.fileName ?: (doc.title + ".pdf")}\" (${doc.fileSize ?: "2.4 MB"}) descargado a tu carpeta de Descargas.", Toast.LENGTH_LONG).show()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +77,7 @@ fun MainDashboardScreen(
     viewModel: MainDashboardViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
@@ -61,264 +91,142 @@ fun MainDashboardScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (uiState.selectedTab == 1 && uiState.selectedCareer != null) {
-                        Text(uiState.selectedCareer!!)
-                    } else {
-                        Text("Repositorio Académico")
-                    }
-                },
-                navigationIcon = {
-                    if (uiState.selectedTab == 1 && uiState.selectedCareer != null) {
-                        IconButton(onClick = { viewModel.onCareerSelected(null) }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar")
+    // MENÚ LATERAL (3 LÍNEAS)
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(64.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "Avatar",
+                                modifier = Modifier.size(36.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         }
                     }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.syncDocuments() }) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Sincronizar / Recargar"
-                        )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = uiState.displayName.uppercase(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = uiState.displayHandle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(8.dp))
+
+                NavigationDrawerItem(
+                    label = { Text("Perfil de Usuario") },
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.onOpenProfileDialog()
+                    },
+                    icon = { Icon(Icons.Default.Person, contentDescription = "Perfil") }
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("Configuración") },
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.onOpenSettingsDialog()
+                    },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "Configuración") }
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("Información de la App") },
+                    selected = false,
+                    onClick = {
+                        coroutineScope.launch { drawerState.close() }
+                        viewModel.onOpenAppInfoDialog()
+                    },
+                    icon = { Icon(Icons.Default.Info, contentDescription = "Información") }
+                )
+
+                Spacer(modifier = Modifier.weight(1f))
+                HorizontalDivider()
+
+                Box(modifier = Modifier.padding(16.dp)) {
+                    if (!uiState.isGuest) {
+                        TextButton(
+                            onClick = {
+                                coroutineScope.launch { drawerState.close() }
+                                onLogout()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Cerrar sesión", tint = MaterialTheme.colorScheme.error)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cerrar Sesión", color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            TextButton(onClick = { coroutineScope.launch { drawerState.close() }; onGoToLogin() }) {
+                                Text("Iniciar sesión")
+                            }
+                            TextButton(onClick = { coroutineScope.launch { drawerState.close() }; onGoToRegister() }) {
+                                Text("Registrarse")
+                            }
+                        }
                     }
                 }
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = uiState.selectedTab == 0,
-                    onClick = { viewModel.onTabSelected(0) },
-                    icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Inicio") },
-                    label = { Text("Inicio", fontSize = 11.sp, textAlign = TextAlign.Center) }
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == 1,
-                    onClick = { viewModel.onTabSelected(1) },
-                    icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Carreras") },
-                    label = { Text("Carreras", fontSize = 11.sp, textAlign = TextAlign.Center) }
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == 2,
-                    onClick = { viewModel.onTabSelected(2) },
-                    icon = { Icon(painterResource(R.drawable.ic_favorite), contentDescription = "Buscar") },
-                    label = { Text("Buscar", fontSize = 11.sp, textAlign = TextAlign.Center) }
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == 3,
-                    onClick = { viewModel.onTabSelected(3) },
-                    icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Mis archivos") },
-                    label = {
-                        Text(
-                            text = "Mis archivos",
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                )
-                NavigationBarItem(
-                    selected = uiState.selectedTab == 4,
-                    onClick = { viewModel.onTabSelected(4) },
-                    icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Perfil") },
-                    label = { Text("Perfil", fontSize = 11.sp, textAlign = TextAlign.Center) }
-                )
-            }
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = { viewModel.onShowUploadDialog() },
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Subir archivo")
             }
         }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-            when (uiState.selectedTab) {
-                0 -> {
-                    PullToRefreshBox(
-                        isRefreshing = uiState.isRefreshing,
-                        onRefresh = { viewModel.syncDocuments() },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                            Text("Inicio - Catálogo", style = MaterialTheme.typography.headlineSmall)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(uiState.documents) { doc ->
-                                    DocumentCard(doc)
-                                }
-                            }
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Repositorio Académico") },
+                    navigationIcon = {
+                        IconButton(onClick = { coroutineScope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menú de 3 líneas")
                         }
-                    }
-                }
-                1 -> {
-                    if (uiState.selectedCareer == null) {
-                        LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            uiState.groupedCareers.forEach { (category, itemsList) ->
-                                item {
-                                    Text(
-                                        text = category,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                }
-                                items(itemsList) { careerItem ->
-                                    Card(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { viewModel.onCareerSelected(careerItem.name) },
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    },
+                    actions = {
+                        BadgedBox(
+                            badge = {
+                                if (uiState.unreadNoticesCount > 0) {
+                                    Badge(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Surface(
-                                                modifier = Modifier.size(48.dp),
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.primaryContainer
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(careerItem.code, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.width(16.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(careerItem.name, style = MaterialTheme.typography.titleMedium)
-                                                Text(careerItem.modality, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                            Text(">", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                            Text("Foros de discusión", style = MaterialTheme.typography.titleLarge)
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                uiState.filterTypes.forEach { filter ->
-                                    FilterChip(
-                                        selected = uiState.selectedFilterType == filter,
-                                        onClick = { viewModel.onFilterChange(filter) },
-                                        label = { Text(filter) }
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            if (uiState.careerFilteredDocuments.isEmpty()) {
-                                Text("No hay documentos en esta categoría.")
-                            } else {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(uiState.careerFilteredDocuments) { doc ->
-                                        MockupDocumentCard(doc)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Text("Buscar Apuntes y Guías", style = MaterialTheme.typography.headlineSmall)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = uiState.searchQuery,
-                            onValueChange = { viewModel.onSearchQueryChange(it) },
-                            label = { Text("Buscar por materia, carrera o título...") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(uiState.searchFilteredDocuments) { doc ->
-                                DocumentCard(doc)
-                            }
-                        }
-                    }
-                }
-                3 -> {
-                    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        Text(
-                            text = "Mis Archivos Subidos",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (uiState.myDocuments.isEmpty()) {
-                            Text("No has subido ningún archivo aún.")
-                        } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(uiState.myDocuments) { doc ->
-                                    DocumentCard(doc)
-                                }
-                            }
-                        }
-                    }
-                }
-                4 -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth().wrapContentHeight(),
-                            shape = MaterialTheme.shapes.extraLarge,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f))
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp).fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Surface(
-                                    modifier = Modifier.size(96.dp),
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_account_box),
-                                            contentDescription = "Avatar",
-                                            modifier = Modifier.size(56.dp),
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        Text(
+                                            text = if (uiState.unreadNoticesCount > 9) "9+" else uiState.unreadNoticesCount.toString(),
+                                            fontSize = 10.sp
                                         )
                                     }
                                 }
-
-                                Spacer(modifier = Modifier.height(16.dp))
-
-                                Text(
-                                    text = uiState.displayName.uppercase(),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = uiState.displayHandle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        ) {
+                            IconButton(onClick = { viewModel.onOpenNoticeBoard() }) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notificaciones"
                                 )
                             }
                         }
-                        IconButton(onClick = { triggerSync() }) {
+                        IconButton(onClick = { viewModel.syncDocuments() }) {
                             Icon(Icons.Default.Refresh, contentDescription = "Sincronizar")
                         }
                     }
@@ -328,247 +236,159 @@ fun MainDashboardScreen(
             bottomBar = {
                 NavigationBar {
                     NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
+                        selected = uiState.selectedTab == 0,
+                        onClick = { viewModel.onTabSelected(0) },
                         icon = { Icon(Icons.Default.Book, contentDescription = "Apuntes") },
                         label = { Text("Apuntes", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
+                        selected = uiState.selectedTab == 1,
+                        onClick = { viewModel.onTabSelected(1) },
                         icon = { Icon(Icons.Default.Forum, contentDescription = "Foros") },
                         label = { Text("Foros", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
+                        selected = uiState.selectedTab == 2,
+                        onClick = { viewModel.onTabSelected(2) },
                         icon = { Icon(Icons.Default.School, contentDescription = "Tutorías") },
                         label = { Text("Tutorías", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
+                        selected = uiState.selectedTab == 3,
+                        onClick = { viewModel.onTabSelected(3) },
                         icon = { Icon(Icons.Default.Group, contentDescription = "Grupos ETS") },
                         label = { Text("Grupos ETS", fontSize = 10.sp) }
                     )
                     NavigationBarItem(
-                        selected = selectedTab == 4,
-                        onClick = { selectedTab = 4 },
+                        selected = uiState.selectedTab == 4,
+                        onClick = { viewModel.onTabSelected(4) },
                         icon = { Icon(Icons.Default.Folder, contentDescription = "Mis archivos") },
                         label = { Text("Mis archivos", fontSize = 10.sp) }
                     )
                 }
             },
             floatingActionButton = {
-                if (selectedTab == 0 || selectedTab == 4) {
-                    FloatingActionButton(onClick = { showUploadDocDialog = true }) {
+                when (uiState.selectedTab) {
+                    0, 4 -> FloatingActionButton(onClick = { viewModel.onShowUploadDialog() }) {
                         Icon(Icons.Default.Add, contentDescription = "Subir Apunte")
                     }
-                } else if (selectedTab == 1) {
-                    FloatingActionButton(onClick = { showCreateForumDialog = true }) {
+                    1 -> FloatingActionButton(onClick = { viewModel.onShowCreateForumDialog() }) {
                         Icon(Icons.Default.Add, contentDescription = "Nueva Pregunta")
                     }
-                } else if (selectedTab == 3) {
-                    FloatingActionButton(onClick = { showCreateEtsGroupDialog = true }) {
+                    3 -> FloatingActionButton(onClick = { viewModel.onShowCreateEtsGroupDialog() }) {
                         Icon(Icons.Default.Add, contentDescription = "Crear Grupo ETS")
                     }
                 }
             }
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-                when (selectedTab) {
-                    0 -> DocumentsTab(documents, isRefreshing, triggerSync)
-
-                    1 -> ForumsTab(
-                        forumPosts = forumPosts,
-                        onSelectPost = { post -> selectedForumPostForComments = post }
+                when (uiState.selectedTab) {
+                    0 -> DocumentsTab(
+                        documents = uiState.documents,
+                        isRefreshing = uiState.isRefreshing,
+                        onRefresh = { viewModel.syncDocuments() }
                     )
 
-                                Text(
-                                    text = "ESTUDIANTE • REPOSITORIO ACADÉMICO",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                    1 -> ForumsTab(
+                        forumPosts = uiState.forumPosts,
+                        onSelectPost = { post -> viewModel.onSelectForumPost(post) }
+                    )
 
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Text(
-                                    text = "Registros pendientes de sincronización: ${uiState.pendingSyncCount}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                Spacer(modifier = Modifier.height(24.dp))
-
-                                if (!uiState.isGuest) {
-                                    Button(
-                                        onClick = onLogout,
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Cerrar Sesión")
-                                    }
-                                } else {
-                                    tutorships[index] = item.copy(
-                                        enrolled = item.enrolled - 1,
-                                        isEnrolled = false
-                                    )
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Cancelada inscripción de ${item.subject}")
-                                    }
-                                }
-                            }
-                        }
+                    2 -> TutorshipsTab(
+                        tutorships = uiState.tutorships,
+                        onEnroll = { tutoring -> viewModel.toggleTutoringEnrollment(tutoring) }
                     )
 
                     3 -> EtsGroupsTab(
-                        groups = etsGroups,
-                        activeUser = activeUser,
-                        onJoinGroup = { group ->
-                            val index = etsGroups.indexOf(group)
-                            if (index != -1) {
-                                val g = etsGroups[index]
-                                if (!g.isJoined) {
-                                    g.isJoined = true
-                                    g.members.add("@$activeUser")
-                                    etsGroups[index] = g.copy()
-                                    coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Te has unido al grupo ${g.name}")
-                                    }
-                                }
-                            }
-                        },
-                        onOpenCoordination = { group ->
-                            selectedGroupForCoordination = group
-                        }
+                        groups = uiState.etsGroups,
+                        displayHandle = uiState.displayHandle,
+                        onJoinGroup = { group -> viewModel.joinEtsGroup(group) },
+                        onOpenCoordination = { group -> viewModel.onOpenGroupCoordination(group) }
                     )
 
-                    // Pestaña 4: Mis Archivos
                     4 -> MyFilesTab(
-                        documents = documents,
-                        activeUser = activeUser,
-                        onUploadClick = { showUploadDocDialog = true }
+                        documents = uiState.myDocuments,
+                        onUploadClick = { viewModel.onShowUploadDialog() }
                     )
                 }
             }
 
-            if (showUploadDocDialog) {
+            if (uiState.showUploadDocDialog) {
                 UploadDocumentDialog(
-                    onDismiss = { showUploadDocDialog = false },
-                    onUpload = { newDoc ->
-                        documents.add(newDoc.copy(uploader = "@$activeUser"))
-                        showUploadDocDialog = false
-                    }
+                    onDismiss = { viewModel.onDismissUploadDialog() },
+                    onUpload = { newDoc -> viewModel.uploadDocument(newDoc) }
                 )
             }
 
-            if (showCreateForumDialog) {
+            if (uiState.showCreateForumDialog) {
                 CreateForumPostDialog(
-                    activeUser = activeUser,
-                    onDismiss = { showCreateForumDialog = false },
-                    onCreate = { newPost ->
-                        forumPosts.add(0, newPost)
-                        showCreateForumDialog = false
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Publicación añadida al foro de apoyo")
-                        }
-                    }
+                    displayHandle = uiState.displayHandle,
+                    onDismiss = { viewModel.onDismissCreateForumDialog() },
+                    onCreate = { newPost -> viewModel.createForumPost(newPost) }
                 )
             }
 
-            if (selectedForumPostForComments != null) {
+            uiState.selectedForumPost?.let { post ->
                 ForumPostCommentsDialog(
-                    post = selectedForumPostForComments!!,
-                    activeUser = activeUser,
-                    onDismiss = { selectedForumPostForComments = null },
-                    onAddComment = { newComment ->
-                        selectedForumPostForComments?.comments?.add(newComment)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("Comentario publicado")
-                        }
-                    }
+                    post = post,
+                    onDismiss = { viewModel.onSelectForumPost(null) },
+                    onAddComment = { commentText -> viewModel.addForumComment(post.id, commentText) }
                 )
             }
 
-            if (showCreateEtsGroupDialog) {
+            if (uiState.showCreateEtsGroupDialog) {
                 CreateEtsGroupDialog(
-                    activeUser = activeUser,
-                    onDismiss = { showCreateEtsGroupDialog = false },
-                    onCreate = { newGroup ->
-                        etsGroups.add(0, newGroup)
-                        showCreateEtsGroupDialog = false
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("¡Grupo de estudio ETS creado con éxito!")
-                        }
-                    }
+                    displayHandle = uiState.displayHandle,
+                    onDismiss = { viewModel.onDismissCreateEtsGroupDialog() },
+                    onCreate = { newGroup -> viewModel.createEtsGroup(newGroup) }
                 )
             }
 
-            if (selectedGroupForCoordination != null) {
+            uiState.selectedGroupForCoordination?.let { group ->
                 EtsGroupCoordinationDialog(
-                    group = selectedGroupForCoordination!!,
-                    activeUser = activeUser,
-                    onDismiss = { selectedGroupForCoordination = null },
-                    onSendMessage = { message ->
-                        val index = etsGroups.indexOf(selectedGroupForCoordination)
-                        if (index != -1) {
-                            val g = etsGroups[index]
-                            g.coordinationMessages.add("@$activeUser: $message")
-                            etsGroups[index] = g.copy()
-                        }
-                    },
-                    onToggleAttendance = {
-                        val index = etsGroups.indexOf(selectedGroupForCoordination)
-                        if (index != -1) {
-                            val g = etsGroups[index]
-                            val userHandle = "@$activeUser"
-                            if (g.confirmedAttendees.contains(userHandle)) {
-                                g.confirmedAttendees.remove(userHandle)
-                            } else {
-                                g.confirmedAttendees.add(userHandle)
-                            }
-                            etsGroups[index] = g.copy()
-                            selectedGroupForCoordination = g.copy()
-                        }
-                    }
+                    group = group,
+                    displayHandle = uiState.displayHandle,
+                    onDismiss = { viewModel.onOpenGroupCoordination(null) },
+                    onSendMessage = { message -> viewModel.sendEtsCoordinationMessage(group.id, message) },
+                    onToggleAttendance = { viewModel.toggleEtsAttendance(group.id) }
                 )
             }
 
-            // MODAL DE AVISOS Y FECHAS IMPORTANTES (Disparado desde el ícono a la izquierda de recargar)
-            if (showNoticeBoardDialog) {
+            if (uiState.showNoticeBoardDialog) {
                 NoticeBoardDialog(
-                    notices = notices,
-                    onDismiss = { showNoticeBoardDialog = false }
+                    notices = uiState.notices,
+                    onDismiss = { viewModel.onDismissNoticeBoard() }
                 )
             }
 
-            // MODALES DEL MENÚ LATERAL (3 LÍNEAS)
-            if (showProfileDialog) {
+            if (uiState.showProfileDialog) {
                 ProfileDialog(
-                    currentUser = currentUser,
-                    pendingCount = documents.count { !it.isSynced },
-                    onDismiss = { showProfileDialog = false },
+                    displayName = uiState.displayName,
+                    displayHandle = uiState.displayHandle,
+                    isGuest = uiState.isGuest,
+                    pendingCount = uiState.pendingSyncCount,
+                    onDismiss = { viewModel.onDismissProfileDialog() },
                     onLogout = {
-                        showProfileDialog = false
+                        viewModel.onDismissProfileDialog()
                         onLogout()
                     },
                     onGoToLogin = {
-                        showProfileDialog = false
+                        viewModel.onDismissProfileDialog()
                         onGoToLogin()
                     },
                     onGoToRegister = {
-                        showProfileDialog = false
+                        viewModel.onDismissProfileDialog()
                         onGoToRegister()
                     }
                 )
             }
 
-            if (showSettingsDialog) {
-                SettingsDialog(onDismiss = { showSettingsDialog = false })
+            if (uiState.showSettingsDialog) {
+                SettingsDialog(onDismiss = { viewModel.onDismissSettingsDialog() })
             }
 
-            if (showAppInfoDialog) {
-                AppInfoDialog(onDismiss = { showAppInfoDialog = false })
+            if (uiState.showAppInfoDialog) {
+                AppInfoDialog(onDismiss = { viewModel.onDismissAppInfoDialog() })
             }
         }
     }
@@ -595,7 +415,215 @@ fun DocumentsTab(
             Text("Catálogo de Apuntes y Guías", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(12.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(documents) { doc ->
+                items(documents, key = { it.id }) { doc ->
+                    DocumentAttachmentCard(
+                        doc = doc,
+                        onDownload = { downloadDocument(context, doc) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentAttachmentCard(
+    doc: StudyDocument,
+    onDownload: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(doc.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(8.dp))
+                Badge(containerColor = if (doc.isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary) {
+                    Text(if (doc.isSynced) "Sincronizado" else "Pendiente Offline")
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(doc.description, style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Carrera: ${doc.career} | Materia: ${doc.subject}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Profesor: ${doc.professor} · Subido por ${doc.uploader}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.AttachFile, contentDescription = "Adjunto", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${doc.fileName ?: "Documento.pdf"} (${doc.fileSize ?: "2.0 MB"})",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onDownload,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = "Descargar", modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Descargar", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ForumsTab(
+    forumPosts: List<ForumPost>,
+    onSelectPost: (ForumPost) -> Unit
+) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    val filteredPosts = forumPosts.filter {
+        it.title.contains(searchQuery, ignoreCase = true) ||
+            it.subject.contains(searchQuery, ignoreCase = true) ||
+            it.content.contains(searchQuery, ignoreCase = true)
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Foros de Apoyo Académico", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Consulta dudas, ayuda a compañeros y comparte conocimientos.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = { Text("Buscar en foros por materia o tema...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (filteredPosts.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No se encontraron publicaciones en los foros.")
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(filteredPosts, key = { it.id }) { post ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectPost(post) },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SuggestionChip(
+                                    onClick = {},
+                                    label = { Text(post.subject) }
+                                )
+                                Text(post.timeAgo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(post.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(post.content, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Por ${post.author}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Comment, contentDescription = "Comentarios", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("${post.comments.size} respuestas", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TutorshipsTab(
+    tutorships: List<TutoringSession>,
+    onEnroll: (TutoringSession) -> Unit
+) {
+    var selectedSubjectFilter by rememberSaveable { mutableStateOf("Todas") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    val subjectsList = listOf("Todas", "Cálculo Integral", "Bases de Datos", "Programación Avanzada", "Redes de Computadoras", "Estructuras de Datos")
+
+    val filteredTutorships = tutorships.filter { session ->
+        val matchesSubject = if (selectedSubjectFilter == "Todas") true else session.subject.equals(selectedSubjectFilter, ignoreCase = true)
+        val matchesQuery = session.tutorName.contains(searchQuery, ignoreCase = true) ||
+            session.subject.contains(searchQuery, ignoreCase = true) ||
+            session.location.contains(searchQuery, ignoreCase = true)
+        matchesSubject && matchesQuery
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Horarios de Tutorías", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Consulta y reserva tutorías académicas docentes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = { Text("Buscar tutor o aula...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("Filtrar por materia:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.height(4.dp))
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(subjectsList) { subj ->
+                FilterChip(
+                    selected = selectedSubjectFilter == subj,
+                    onClick = { selectedSubjectFilter = subj },
+                    label = { Text(subj, fontSize = 12.sp) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (filteredTutorships.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No hay tutorías disponibles para este filtro.")
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(filteredTutorships, key = { it.id }) { session ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
@@ -603,47 +631,142 @@ fun DocumentsTab(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(doc.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Badge(containerColor = if (doc.isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary) {
-                                    Text(if (doc.isSynced) "Sincronizado" else "Pendiente Offline")
-                                }
+                                Text(session.subject, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                AssistChip(
+                                    onClick = {},
+                                    label = { Text("Cupo: ${session.enrolled}/${session.capacity}") }
+                                )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(doc.description, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Carrera: ${doc.career} | Materia: ${doc.subject}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("Profesor: ${doc.professor} · Subido por ${doc.uploader}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            Text("Tutor: ${session.tutorName}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Horario: ${session.schedule}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Lugar: ${session.location}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth()
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Button(
+                                onClick = { onEnroll(session) },
+                                colors = if (session.isEnrolled) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary) else ButtonDefaults.buttonColors(),
+                                modifier = Modifier.align(Alignment.End)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Icon(Icons.Default.AttachFile, contentDescription = "Adjunto", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "${doc.fileName ?: "Documento.pdf"} (${doc.fileSize ?: "2.0 MB"})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                Text(if (session.isEnrolled) "Inscrito (Cancelar)" else "Inscribirme a Tutoría")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EtsGroupsTab(
+    groups: List<EtsStudyGroup>,
+    displayHandle: String,
+    onJoinGroup: (EtsStudyGroup) -> Unit,
+    onOpenCoordination: (EtsStudyGroup) -> Unit
+) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedSubjectFilter by rememberSaveable { mutableStateOf("Todas") }
+
+    val subjectsList = listOf("Todas", "Cálculo Integral", "Bases de Datos", "Programación Avanzada", "Redes de Computadoras")
+
+    val filteredGroups = groups.filter { group ->
+        val matchesSubject = if (selectedSubjectFilter == "Todas") true else group.subject.equals(selectedSubjectFilter, ignoreCase = true)
+        val matchesQuery = group.name.contains(searchQuery, ignoreCase = true) ||
+            group.subject.contains(searchQuery, ignoreCase = true) ||
+            group.description.contains(searchQuery, ignoreCase = true)
+        matchesSubject && matchesQuery
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Grupos de Estudio para ETS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Crea grupos, busca, únete y coordina repasos en equipo.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            label = { Text("Buscar grupo de estudio por materia o tema...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("Filtrar por materia de examen ETS:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.height(4.dp))
+
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(subjectsList) { subj ->
+                FilterChip(
+                    selected = selectedSubjectFilter == subj,
+                    onClick = { selectedSubjectFilter = subj },
+                    label = { Text(subj, fontSize = 12.sp) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (filteredGroups.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No se encontraron grupos de estudio para ETS.")
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(filteredGroups, key = { it.id }) { group ->
+                    val userIsMember = group.isJoined || group.members.any { it.equals(displayHandle, ignoreCase = true) }
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Badge(containerColor = MaterialTheme.colorScheme.primaryContainer) {
+                                    Text("ETS: ${group.subject}", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                                SuggestionChip(
+                                    onClick = {},
+                                    label = { Text(group.modality, fontSize = 10.sp) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(group.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(group.description, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Reunión: ${group.schedule}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            Text("Integrantes: ${group.members.size}/${group.maxMembers} · Creado por ${group.createdBy}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (userIsMember) {
                                     Button(
-                                        onClick = { downloadDocument(context, doc) },
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(32.dp)
+                                        onClick = { onOpenCoordination(group) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
                                     ) {
-                                        Icon(Icons.Default.Download, contentDescription = "Descargar", modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Descargar", fontSize = 11.sp)
+                                        Icon(Icons.Default.Forum, contentDescription = "Coordinación", modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Espacio Coordinación")
+                                    }
+                                } else {
+                                    Button(onClick = { onJoinGroup(group) }) {
+                                        Text("Unirme al Grupo")
                                     }
                                 }
                             }
@@ -655,56 +778,90 @@ fun DocumentsTab(
     }
 }
 
-        if (uiState.showUploadDialog) {
-            AlertDialog(
-                onDismissRequest = { viewModel.onDismissUploadDialog() },
-                title = { Text("Subir Apunte o Guía (PDF)") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = uiState.uploadTitle,
-                            onValueChange = { viewModel.onUploadTitleChange(it) },
-                            label = { Text("Título del documento") },
-                            isError = uiState.uploadError != null,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = uiState.uploadDescription,
-                            onValueChange = { viewModel.onUploadDescriptionChange(it) },
-                            label = { Text("Descripción") },
-                            isError = uiState.uploadError != null,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (uiState.uploadError != null) {
-                            Text(
-                                text = uiState.uploadError!!,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        OutlinedTextField(
-                            value = uiState.uploadCareer,
-                            onValueChange = { viewModel.onUploadCareerChange(it) },
-                            label = { Text("Carrera (ej. Ingeniería en Informática)") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = uiState.uploadSubject,
-                            onValueChange = { viewModel.onUploadSubjectChange(it) },
-                            label = { Text("Materia") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = uiState.uploadProfessor,
-                            onValueChange = { viewModel.onUploadProfessorChange(it) },
-                            label = { Text("Profesor") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = uiState.uploadDocType,
-                            onValueChange = { viewModel.onUploadDocTypeChange(it) },
-                            label = { Text("Tipo (Apuntes, Exámenes, Contenido)") },
-                            modifier = Modifier.fillMaxWidth()
+@Composable
+fun MyFilesTab(
+    documents: List<StudyDocument>,
+    onUploadClick: () -> Unit
+) {
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Mis Archivos Subidos", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Gestiona los apuntes y exámenes que has publicado.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onUploadClick) {
+                Icon(Icons.Default.AddCircle, contentDescription = "Subir Apunte", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (documents.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No has subido ningún archivo aún.")
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(documents, key = { it.id }) { doc ->
+                    DocumentAttachmentCard(
+                        doc = doc,
+                        onDownload = { downloadDocument(context, doc) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoticeBoardDialog(
+    notices: List<NoticeItem>,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf("Todos") }
+
+    val categories = listOf("Todos", "ETS", "Exámenes Parciales", "Extraordinarios", "Inscripciones", "Trámites")
+
+    val filteredNotices = notices.filter { notice ->
+        val matchesCategory = if (selectedCategoryFilter == "Todos") true else notice.category.equals(selectedCategoryFilter, ignoreCase = true)
+        val matchesQuery = notice.title.contains(searchQuery, ignoreCase = true) ||
+            notice.description.contains(searchQuery, ignoreCase = true) ||
+            notice.dateRange.contains(searchQuery, ignoreCase = true)
+        matchesCategory && matchesQuery
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tablero de Avisos Escolares", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Información oficial sobre trámites y fechas académicas clave.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Buscar aviso...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Buscar") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(categories) { cat ->
+                        FilterChip(
+                            selected = selectedCategoryFilter == cat,
+                            onClick = { selectedCategoryFilter = cat },
+                            label = { Text(cat, fontSize = 11.sp) }
                         )
                     }
                 }
@@ -720,7 +877,7 @@ fun DocumentsTab(
                         modifier = Modifier.heightIn(max = 280.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filteredNotices) { notice ->
+                        items(filteredNotices, key = { it.id }) { notice ->
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -776,20 +933,17 @@ fun DocumentsTab(
     )
 }
 
-// DIÁLOGO MODAL: PERFIL DE USUARIO
 @Composable
 fun ProfileDialog(
-    currentUser: String?,
+    displayName: String,
+    displayHandle: String,
+    isGuest: Boolean,
     pendingCount: Int,
     onDismiss: () -> Unit,
     onLogout: () -> Unit,
     onGoToLogin: () -> Unit,
     onGoToRegister: () -> Unit
 ) {
-    val isGuest = currentUser == null || currentUser.equals("Invitado", ignoreCase = true)
-    val displayName = if (isGuest) "Invitado" else currentUser.toString()
-    val displayHandle = if (isGuest) "@invitado" else "@${currentUser?.substringBefore("@") ?: "usuario"}"
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Perfil de Usuario", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
@@ -866,7 +1020,6 @@ fun ProfileDialog(
     )
 }
 
-// DIÁLOGO MODAL: CONFIGURACIÓN
 @Composable
 fun SettingsDialog(
     onDismiss: () -> Unit
@@ -912,7 +1065,6 @@ fun SettingsDialog(
     )
 }
 
-// DIÁLOGO MODAL: INFORMACIÓN DE LA APP
 @Composable
 fun AppInfoDialog(
     onDismiss: () -> Unit
@@ -937,15 +1089,12 @@ fun AppInfoDialog(
     )
 }
 
-// DIÁLOGOS DE CREACIÓN DE APUNTES Y GRUPOS
-
 @Composable
 fun UploadDocumentDialog(
     onDismiss: () -> Unit,
     onUpload: (StudyDocument) -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
 
     var title by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
@@ -956,9 +1105,7 @@ fun UploadDocumentDialog(
     var selectedFileUri by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileSize by rememberSaveable { mutableStateOf<String?>(null) }
-    var permissionRequested by rememberSaveable { mutableStateOf(prefs.getBoolean("storage_permission_requested", false)) }
 
-    // Launcher para seleccionar archivos reales del dispositivo
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
@@ -993,43 +1140,14 @@ fun UploadDocumentDialog(
         }
     }
 
-    // Launcher para solicitar permisos de almacenamiento y registrar que se pidieron
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        prefs.edit().putBoolean("storage_permission_requested", true).apply()
-        permissionRequested = true
-        if (isGranted) {
-            Toast.makeText(context, "Permiso concedido", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, "Solicitud de permiso registrada", Toast.LENGTH_SHORT).show()
-        }
-        filePickerLauncher.launch("*/*")
-    }
-
-    val handleAttachFile = {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-
-        prefs.edit().putBoolean("storage_permission_requested", true).apply()
-        permissionRequested = true
-
-        if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) {
-            filePickerLauncher.launch("*/*")
-        } else {
-            permissionLauncher.launch(permission)
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Subir Apunte / Guía Académica", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // PASO 1: ADJUNTAR ARCHIVO REAL (OBLIGATORIO)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = if (selectedFileUri != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f)
@@ -1055,7 +1173,7 @@ fun UploadDocumentDialog(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             OutlinedButton(
-                                onClick = { handleAttachFile() },
+                                onClick = { filePickerLauncher.launch("*/*") },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1070,7 +1188,7 @@ fun UploadDocumentDialog(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Button(
-                                onClick = { handleAttachFile() },
+                                onClick = { filePickerLauncher.launch("*/*") },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.UploadFile, contentDescription = "Adjuntar")
@@ -1081,17 +1199,8 @@ fun UploadDocumentDialog(
                     }
                 }
 
-                if (permissionRequested) {
-                    Text(
-                        "✔ Permisos de seguridad registrados correctamente.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
                 HorizontalDivider()
 
-                // PASO 2: FORMULARIO DE DATOS
                 Text("2. Datos del Documento", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Descripción") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
@@ -1107,12 +1216,12 @@ fun UploadDocumentDialog(
                     if (selectedFileUri != null && title.isNotBlank() && description.isNotBlank()) {
                         onUpload(
                             StudyDocument(
-                                id = System.currentTimeMillis(),
-                                title = title,
-                                description = description,
-                                career = career,
-                                subject = subject,
-                                professor = professor,
+                                id = 0L,
+                                title = title.trim(),
+                                description = description.trim(),
+                                career = career.trim(),
+                                subject = subject.trim(),
+                                professor = professor.trim(),
                                 uploader = "",
                                 type = "Apuntes",
                                 timeAgo = "hace un momento",
@@ -1132,7 +1241,7 @@ fun UploadDocumentDialog(
 
 @Composable
 fun CreateForumPostDialog(
-    activeUser: String,
+    displayHandle: String,
     onDismiss: () -> Unit,
     onCreate: (ForumPost) -> Unit
 ) {
@@ -1144,7 +1253,10 @@ fun CreateForumPostDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nueva Publicación en Foro") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Pregunta o Título de la duda") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = subject, onValueChange = { subject = it }, label = { Text("Materia") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("Explicación detallada de la duda") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
@@ -1152,15 +1264,16 @@ fun CreateForumPostDialog(
         },
         confirmButton = {
             Button(
+                enabled = title.isNotBlank() && content.isNotBlank(),
                 onClick = {
                     if (title.isNotBlank() && content.isNotBlank()) {
                         onCreate(
                             ForumPost(
-                                id = System.currentTimeMillis(),
-                                title = title,
-                                author = "@$activeUser",
-                                subject = subject,
-                                content = content,
+                                id = 0L,
+                                title = title.trim(),
+                                author = displayHandle,
+                                subject = subject.trim(),
+                                content = content.trim(),
                                 timeAgo = "hace un momento"
                             )
                         )
@@ -1175,7 +1288,6 @@ fun CreateForumPostDialog(
 @Composable
 fun ForumPostCommentsDialog(
     post: ForumPost,
-    activeUser: String,
     onDismiss: () -> Unit,
     onAddComment: (String) -> Unit
 ) {
@@ -1185,7 +1297,12 @@ fun ForumPostCommentsDialog(
         onDismissRequest = onDismiss,
         title = { Text(post.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(post.content, style = MaterialTheme.typography.bodyMedium)
                 Text("Publicado por ${post.author} · ${post.subject}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
 
@@ -1217,9 +1334,10 @@ fun ForumPostCommentsDialog(
         },
         confirmButton = {
             Button(
+                enabled = newCommentText.isNotBlank(),
                 onClick = {
                     if (newCommentText.isNotBlank()) {
-                        onAddComment("@$activeUser: $newCommentText")
+                        onAddComment(newCommentText)
                         newCommentText = ""
                     }
                 }
@@ -1231,7 +1349,7 @@ fun ForumPostCommentsDialog(
 
 @Composable
 fun CreateEtsGroupDialog(
-    activeUser: String,
+    displayHandle: String,
     onDismiss: () -> Unit,
     onCreate: (EtsStudyGroup) -> Unit
 ) {
@@ -1245,7 +1363,10 @@ fun CreateEtsGroupDialog(
         onDismissRequest = onDismiss,
         title = { Text("Crear Grupo de Estudio ETS") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("Nombre del grupo de estudio") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = subject, onValueChange = { subject = it }, label = { Text("Asignatura / Examen ETS") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = schedule, onValueChange = { schedule = it }, label = { Text("Fecha y horario de sesión") }, modifier = Modifier.fillMaxWidth())
@@ -1255,21 +1376,18 @@ fun CreateEtsGroupDialog(
         },
         confirmButton = {
             Button(
+                enabled = groupName.isNotBlank() && description.isNotBlank(),
                 onClick = {
                     if (groupName.isNotBlank() && description.isNotBlank()) {
                         onCreate(
                             EtsStudyGroup(
-                                id = System.currentTimeMillis(),
-                                name = groupName,
-                                subject = subject,
-                                createdBy = "@$activeUser",
-                                schedule = schedule,
-                                modality = modality,
-                                description = description,
-                                members = mutableListOf("@$activeUser"),
-                                isJoined = true,
-                                confirmedAttendees = mutableListOf("@$activeUser"),
-                                coordinationMessages = mutableListOf("@$activeUser: ¡Grupo creado! Coordinemos temas y enlaces aquí.")
+                                id = 0L,
+                                name = groupName.trim(),
+                                subject = subject.trim(),
+                                createdBy = displayHandle,
+                                schedule = schedule.trim(),
+                                modality = modality.trim(),
+                                description = description.trim()
                             )
                         )
                     }
@@ -1283,13 +1401,13 @@ fun CreateEtsGroupDialog(
 @Composable
 fun EtsGroupCoordinationDialog(
     group: EtsStudyGroup,
-    activeUser: String,
+    displayHandle: String,
     onDismiss: () -> Unit,
     onSendMessage: (String) -> Unit,
     onToggleAttendance: () -> Unit
 ) {
     var messageText by rememberSaveable { mutableStateOf("") }
-    val isConfirmed = group.confirmedAttendees.contains("@$activeUser")
+    val isConfirmed = group.confirmedAttendees.any { it.equals(displayHandle, ignoreCase = true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1309,17 +1427,66 @@ fun EtsGroupCoordinationDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Asistencia confirmada: ${group.confirmedAttendees.size} integrantes", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Asistencia confirmada: ${group.confirmedAttendees.size} integrantes",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
 
                     Button(
-                        onClick = { viewModel.uploadDocument() }
+                        onClick = onToggleAttendance,
+                        colors = if (isConfirmed) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary) else ButtonDefaults.buttonColors(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("Guardar (Offline)")
+                        Text(if (isConfirmed) "Asistencia Confirmada ✓" else "Confirmar Asistencia", fontSize = 11.sp)
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.onDismissUploadDialog() }) {
-                        Text("Cancelar")
+                }
+
+                HorizontalDivider()
+                Text("Muro de Coordinación (Mensajes y Enlaces):", style = MaterialTheme.typography.titleSmall)
+
+                if (group.coordinationMessages.isEmpty()) {
+                    Text("Aún no hay mensajes de coordinación.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 160.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(group.coordinationMessages) { msg ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(msg, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = messageText,
+                        onValueChange = { messageText = it },
+                        label = { Text("Mensaje o enlace...") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    IconButton(
+                        onClick = {
+                            if (messageText.isNotBlank()) {
+                                onSendMessage(messageText)
+                                messageText = ""
+                            }
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

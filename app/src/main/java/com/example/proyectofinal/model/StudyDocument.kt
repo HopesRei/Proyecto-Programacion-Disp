@@ -10,5 +10,8 @@ data class StudyDocument(
     val uploader: String,
     val type: String, // "Apuntes", "Exámenes", "Contenido"
     val timeAgo: String,
-    val isSynced: Boolean
+    val isSynced: Boolean,
+    val fileUri: String? = null,
+    val fileName: String? = null,
+    val fileSize: String? = null
 )

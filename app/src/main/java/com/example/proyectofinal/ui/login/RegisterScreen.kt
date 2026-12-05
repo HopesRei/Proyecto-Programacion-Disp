@@ -5,7 +5,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -17,7 +16,6 @@ fun RegisterScreen(
     onBackToLogin: () -> Unit,
     viewModel: RegisterViewModel = viewModel()
 ) {
-    val context = LocalContext.current
     val username by viewModel.username.collectAsState()
     val email by viewModel.email.collectAsState()
     val password by viewModel.password.collectAsState()
@@ -143,7 +141,7 @@ fun RegisterScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
-                onClick = { viewModel.register(context) { user -> onRegisterSuccess(user) } },
+                onClick = { viewModel.register { user -> onRegisterSuccess(user) } },
                 enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {

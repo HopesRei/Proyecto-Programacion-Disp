@@ -1,18 +1,11 @@
 package com.example.proyectofinal.ui.login
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.lifecycle.ViewModel
 import com.example.proyectofinal.data.FirebaseUserRepository
 import com.example.proyectofinal.data.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 
 class RegisterViewModel @JvmOverloads constructor(
     private val userRepository: UserRepository = FirebaseUserRepository()
@@ -101,18 +94,7 @@ class RegisterViewModel @JvmOverloads constructor(
         }
     }
 
-    private fun isOnline(context: Context): Boolean {
-        return try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            val net = cm?.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(net) ?: return false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-    fun register(context: Context? = null, onSuccess: (String) -> Unit) {
+    fun register(onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
         val mail = _email.value.trim().lowercase()
         val pass = _password.value
