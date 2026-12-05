@@ -369,7 +369,7 @@ fun UploadDocumentDialog(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "1. Adjuntar Archivo Real (Obligatorio)",
+                            text = "1. Selecciona un Archivo (Obligatorio)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = if (selectedFileUri != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.error
@@ -395,7 +395,7 @@ fun UploadDocumentDialog(
                             }
                         } else {
                             Text(
-                                "Debes adjuntar un archivo real (PDF, examen, imagen) de tu dispositivo antes de ingresar los datos.",
+                                "Debes adjuntar un archivo (PDF, examen, imagen) de tu dispositivo antes de ingresar los datos.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -406,7 +406,7 @@ fun UploadDocumentDialog(
                             ) {
                                 Icon(Icons.Default.UploadFile, contentDescription = "Adjuntar")
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Seleccionar Archivo Real")
+                                Text("Seleccionar Archivo")
                             }
                         }
                     }
