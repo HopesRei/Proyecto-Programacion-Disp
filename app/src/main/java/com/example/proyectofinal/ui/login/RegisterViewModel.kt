@@ -1,16 +1,8 @@
 package com.example.proyectofinal.ui.login
 
-import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.util.Log
-import android.widget.Toast
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.proyectofinal.data.LocalUserDataSource
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.firestore
+import com.example.proyectofinal.data.FirebaseUserRepository
+import com.example.proyectofinal.data.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +11,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-class RegisterViewModel : ViewModel() {
+class RegisterViewModel @JvmOverloads constructor(
+    private val userRepository: UserRepository = FirebaseUserRepository()
+) : ViewModel() {
 
     private val _username = MutableStateFlow("")
     val username: StateFlow<String> = _username.asStateFlow()
@@ -55,7 +49,7 @@ class RegisterViewModel : ViewModel() {
         _username.value = value
         _usernameError.value = null
         _generalError.value = null
-        if (value.isNotBlank() && LocalUserDataSource.isUsernameTaken(value)) {
+        if (value.isNotBlank() && userRepository.isUsernameTaken(value)) {
             _usernameError.value = "Nombre no disponible / Nombre ya en uso"
         }
     }
@@ -67,7 +61,7 @@ class RegisterViewModel : ViewModel() {
         val emailRegex = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$".toRegex()
         if (value.isNotBlank() && !value.matches(emailRegex)) {
             _emailError.value = "Formato de correo inválido (ej. usuario@gmail.com)"
-        } else if (value.isNotBlank() && LocalUserDataSource.isEmailRegistered(value)) {
+        } else if (value.isNotBlank() && userRepository.isEmailRegistered(value)) {
             _emailError.value = "El correo ya está registrado"
         }
     }
@@ -117,13 +111,20 @@ class RegisterViewModel : ViewModel() {
 
     fun register(context: Context, onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
-        val mail = _email.value.trim()
+        val mail = _email.value.trim().lowercase()
         val pass = _password.value
         val confirmPass = _confirmPassword.value
 
         if (user.isEmpty() || mail.isEmpty() || pass.isEmpty() || confirmPass.isEmpty()) {
             _generalError.value = "Todos los campos son obligatorios"
             return
+        }
+
+        if (userRepository.isUsernameTaken(user)) {
+            _usernameError.value = "Nombre no disponible / Nombre ya en uso"
+        }
+        if (userRepository.isEmailRegistered(mail)) {
+            _emailError.value = "El correo ya está registrado"
         }
 
         if (_usernameError.value != null || _emailError.value != null || _passwordError.value != null || _confirmPasswordError.value != null) {
@@ -134,77 +135,35 @@ class RegisterViewModel : ViewModel() {
         _isLoading.value = true
         _generalError.value = null
 
-        // 1. Revisar si hay conexión a internet para la nube
-        val hasInternet = isOnline(context)
-
-        if (!hasInternet) {
-            Log.w("RegisterViewModel", "Sin conexión a internet detectada. Guardando localmente.")
-            Toast.makeText(context.applicationContext, "📶 Sin conexión a internet. Registrado en modo offline local.", Toast.LENGTH_LONG).show()
-            LocalUserDataSource.registerUser(user, mail, pass)
-            _isLoading.value = false
-            onSuccess(user)
-            return
-        }
-
-        // 2. Si hay internet, intentar registro en nube con tiempo límite (timeout) de 3 segundos para evitar congelar la pantalla
-        viewModelScope.launch {
-            var isSavedInCloud = false
-            try {
-                withTimeoutOrNull(3000L) {
-                    suspendCancellableCoroutine<Unit> { continuation ->
-                        val db = Firebase.firestore
-                        val userData = hashMapOf(
-                            "username" to user,
-                            "email" to mail,
-                            "password" to pass,
-                            "createdAt" to System.currentTimeMillis()
-                        )
-                        val docId = mail.lowercase()
-
-                        try {
-                            Firebase.auth.createUserWithEmailAndPassword(mail, pass)
-                                .addOnCompleteListener { authTask ->
-                                    val uid = if (authTask.isSuccessful) authTask.result?.user?.uid ?: docId else docId
-                                    userData["uid"] = uid
-
-                                    db.collection("users").document(uid).set(userData)
-                                        .addOnCompleteListener { setTask ->
-                                            isSavedInCloud = setTask.isSuccessful
-                                            if (continuation.isActive) continuation.resume(Unit)
-                                        }
-                                        .addOnFailureListener {
-                                            if (continuation.isActive) continuation.resume(Unit)
-                                        }
-                                }
-                                .addOnFailureListener {
-                                    db.collection("users").document(docId).set(userData)
-                                        .addOnCompleteListener { setTask ->
-                                            isSavedInCloud = setTask.isSuccessful
-                                            if (continuation.isActive) continuation.resume(Unit)
-                                        }
-                                        .addOnFailureListener {
-                                            if (continuation.isActive) continuation.resume(Unit)
-                                        }
-                                }
-                        } catch (e: Exception) {
-                            Log.e("RegisterViewModel", "Excepción al iniciar Firebase Auth", e)
-                            if (continuation.isActive) continuation.resume(Unit)
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e("RegisterViewModel", "Error durante el registro en nube", e)
-            } finally {
-                // Registro local garantizado y desbloqueo de la UI
-                LocalUserDataSource.registerUser(user, mail, pass)
+        userRepository.register(
+            username = user,
+            email = mail,
+            password = pass,
+            onSuccess = { registeredUser ->
+                clearFields()
+                onSuccess(registeredUser)
+            },
+            onError = { error ->
                 _isLoading.value = false
-                if (isSavedInCloud) {
-                    Toast.makeText(context.applicationContext, "🔥 Registro exitoso en la nube y local", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context.applicationContext, "⚡ Registro completado con éxito", Toast.LENGTH_SHORT).show()
+                when {
+                    error.contains("correo", ignoreCase = true) -> _emailError.value = error
+                    error.contains("nombre", ignoreCase = true) -> _usernameError.value = error
+                    else -> _generalError.value = error
                 }
-                onSuccess(user)
             }
-        }
+        )
+    }
+
+    fun clearFields() {
+        _username.value = ""
+        _email.value = ""
+        _password.value = ""
+        _confirmPassword.value = ""
+        _usernameError.value = null
+        _emailError.value = null
+        _passwordError.value = null
+        _confirmPasswordError.value = null
+        _generalError.value = null
+        _isLoading.value = false
     }
 }

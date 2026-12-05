@@ -18,13 +18,32 @@ object LocalUserDataSource {
     fun registerUser(username: String, email: String, pass: String): Boolean {
         val cleanUser = username.trim().lowercase()
         val cleanEmail = email.trim().lowercase()
-        if (isUsernameTaken(cleanUser) || isEmailRegistered(cleanEmail)) {
+        if (cleanUser.isNotEmpty() && isUsernameTaken(cleanUser)) {
             return false
         }
-        usersMap[cleanUser] = pass
-        usersMap[cleanEmail] = pass
-        registeredEmails.add(cleanEmail)
+        if (cleanEmail.isNotEmpty() && isEmailRegistered(cleanEmail)) {
+            return false
+        }
+        if (cleanUser.isNotEmpty()) {
+            usersMap[cleanUser] = pass
+        }
+        if (cleanEmail.isNotEmpty()) {
+            usersMap[cleanEmail] = pass
+            registeredEmails.add(cleanEmail)
+        }
         return true
+    }
+
+    fun cacheAuthenticatedUser(username: String, email: String, pass: String) {
+        val cleanUser = username.trim().lowercase()
+        val cleanEmail = email.trim().lowercase()
+        if (cleanUser.isNotEmpty()) {
+            usersMap[cleanUser] = pass
+        }
+        if (cleanEmail.isNotEmpty()) {
+            usersMap[cleanEmail] = pass
+            registeredEmails.add(cleanEmail)
+        }
     }
 
     fun validateLogin(identifier: String, pass: String): Boolean {

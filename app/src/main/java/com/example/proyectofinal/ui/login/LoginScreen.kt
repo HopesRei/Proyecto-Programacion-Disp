@@ -102,7 +102,10 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
-                onClick = onRegisterClick,
+                onClick = {
+                    viewModel.clearFields()
+                    onRegisterClick()
+                },
                 enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -112,7 +115,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             TextButton(
-                onClick = onGuestLogin,
+                onClick = { viewModel.loginAsGuest(onGuestLogin) },
                 enabled = !isLoading
             ) {
                 Text("Continuar como Invitado")
