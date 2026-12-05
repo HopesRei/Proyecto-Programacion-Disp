@@ -5,11 +5,8 @@ import com.example.proyectofinal.data.DefaultFirebaseConnectionRepository
 import com.example.proyectofinal.data.FirebaseConnectionRepository
 import com.example.proyectofinal.data.FirebaseUserRepository
 import com.example.proyectofinal.data.UserRepository
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -21,7 +18,8 @@ enum class AuthState {
 
 data class MainUiState(
     val authState: AuthState = AuthState.LOGIN,
-    val currentUser: String? = null
+    val currentUser: String? = null,
+    val sessionVersion: Int = 0
 )
 
 class MainViewModel @JvmOverloads constructor(
@@ -29,19 +27,27 @@ class MainViewModel @JvmOverloads constructor(
     private val userRepository: UserRepository = FirebaseUserRepository()
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
-
     init {
-        testFirebaseConnection()
+        connectionRepository.isFirebaseInitialized()
     }
 
-    fun testFirebaseConnection() {
-        connectionRepository.testConnection { message ->
-            _toastMessages.tryEmit(message)
+    private fun createInitialState(): MainUiState {
+        val activeUser = userRepository.getCurrentUser()
+        return if (!activeUser.isNullOrBlank()) {
+            MainUiState(
+                authState = AuthState.MAIN,
+                currentUser = activeUser,
+                sessionVersion = 1
+            )
+        } else {
+            MainUiState(
+                authState = AuthState.LOGIN,
+                currentUser = null,
+                sessionVersion = 0
+            )
         }
     }
 
@@ -49,7 +55,8 @@ class MainViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 currentUser = user,
-                authState = AuthState.MAIN
+                authState = AuthState.MAIN,
+                sessionVersion = it.sessionVersion + 1
             )
         }
     }
@@ -58,7 +65,8 @@ class MainViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 currentUser = "Invitado",
-                authState = AuthState.MAIN
+                authState = AuthState.MAIN,
+                sessionVersion = it.sessionVersion + 1
             )
         }
     }
@@ -71,7 +79,8 @@ class MainViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 currentUser = user,
-                authState = AuthState.MAIN
+                authState = AuthState.MAIN,
+                sessionVersion = it.sessionVersion + 1
             )
         }
     }
@@ -85,7 +94,8 @@ class MainViewModel @JvmOverloads constructor(
         _uiState.update {
             it.copy(
                 currentUser = null,
-                authState = AuthState.LOGIN
+                authState = AuthState.LOGIN,
+                sessionVersion = it.sessionVersion + 1
             )
         }
     }

@@ -17,8 +17,11 @@ private class FakeUserRepository(
     private val remoteTakenUsernames: MutableSet<String> = mutableSetOf(),
     private val remoteTakenEmails: MutableSet<String> = mutableSetOf(),
     var registerError: String? = null,
-    var loginError: String? = null
+    var loginError: String? = null,
+    var persistedUser: String? = null
 ) : UserRepository {
+
+    override fun getCurrentUser(): String? = persistedUser
 
     var lastRegisteredUsername: String? = null
     var lastRegisteredEmail: String? = null
@@ -92,9 +95,7 @@ private class FakeUserRepository(
 }
 
 private class NoOpFirebaseConnectionRepository : FirebaseConnectionRepository {
-    override fun testConnection(onStatusMessage: (String) -> Unit) {
-        // No-op for unit tests
-    }
+    override fun isFirebaseInitialized(): Boolean = true
 }
 
 class AuthAuditFixesTest {
@@ -253,5 +254,27 @@ class AuthAuditFixesTest {
         assertEquals("", viewModel.confirmPassword.value)
         assertNull(viewModel.generalError.value)
         assertFalse(viewModel.isLoading.value)
+    }
+
+    @Test
+    fun mainViewModel_restoresActiveSessionOnInit() {
+        val fakeRepo = FakeUserRepository(persistedUser = "MariaDev")
+        val mainViewModel = MainViewModel(
+            connectionRepository = NoOpFirebaseConnectionRepository(),
+            userRepository = fakeRepo
+        )
+
+        assertEquals(AuthState.MAIN, mainViewModel.uiState.value.authState)
+        assertEquals("MariaDev", mainViewModel.uiState.value.currentUser)
+    }
+
+    @Test
+    fun registerViewModel_trimsEmailBeforeRegexValidation() {
+        val fakeRepo = FakeUserRepository()
+        val viewModel = RegisterViewModel(fakeRepo)
+
+        viewModel.onEmailChanged("  usuario@gmail.com  ")
+
+        assertNull(viewModel.emailError.value)
     }
 }

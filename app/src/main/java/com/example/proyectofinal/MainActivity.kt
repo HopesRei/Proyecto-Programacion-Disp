@@ -1,17 +1,18 @@
 package com.example.proyectofinal
 
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.proyectofinal.data.AppSettings
+import com.example.proyectofinal.data.SharedPrefsAppSettingsRepository
 import com.example.proyectofinal.ui.login.LoginScreen
 import com.example.proyectofinal.ui.login.RegisterScreen
 import com.example.proyectofinal.ui.main.MainDashboardScreen
@@ -22,8 +23,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ProyectofinalTheme {
-                ProyectofinalApp()
+            val context = LocalContext.current
+            val settingsRepository = remember(context) {
+                SharedPrefsAppSettingsRepository(context.applicationContext)
+            }
+            val appSettings by settingsRepository.settings.collectAsState()
+
+            ProyectofinalTheme(darkTheme = appSettings.darkMode) {
+                ProyectofinalApp(
+                    appSettings = appSettings,
+                    onUpdateSettings = { updated -> settingsRepository.updateSettings(updated) }
+                )
             }
         }
     }
@@ -31,16 +41,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ProyectofinalApp(
+    appSettings: AppSettings = AppSettings(),
+    onUpdateSettings: (AppSettings) -> Unit = {},
     viewModel: MainViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
-
-    LaunchedEffect(viewModel) {
-        viewModel.toastMessages.collect { message ->
-            Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
-        }
-    }
 
     when (uiState.authState) {
         AuthState.LOGIN -> {
@@ -59,6 +64,9 @@ fun ProyectofinalApp(
         AuthState.MAIN -> {
             MainDashboardScreen(
                 currentUser = uiState.currentUser,
+                sessionVersion = uiState.sessionVersion,
+                appSettings = appSettings,
+                onUpdateSettings = onUpdateSettings,
                 onLogout = { viewModel.onLogout() },
                 onGoToLogin = { viewModel.onGoToLogin() },
                 onGoToRegister = { viewModel.onGoToRegister() }

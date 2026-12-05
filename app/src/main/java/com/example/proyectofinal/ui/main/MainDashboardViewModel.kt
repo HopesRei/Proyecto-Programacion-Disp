@@ -3,7 +3,9 @@ package com.example.proyectofinal.ui.main
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectofinal.data.DocumentRepository
-import com.example.proyectofinal.data.InMemoryDocumentRepository
+import com.example.proyectofinal.data.FirestoreDocumentRepository
+import com.example.proyectofinal.data.JoinEtsGroupStatus
+import com.example.proyectofinal.data.TutoringEnrollmentStatus
 import com.example.proyectofinal.model.EtsStudyGroup
 import com.example.proyectofinal.model.ForumPost
 import com.example.proyectofinal.model.NoticeItem
@@ -52,7 +54,7 @@ data class MainDashboardUiState(
 }
 
 class MainDashboardViewModel @JvmOverloads constructor(
-    private val documentRepository: DocumentRepository = InMemoryDocumentRepository()
+    private val documentRepository: DocumentRepository = FirestoreDocumentRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(createInitialState())
@@ -75,10 +77,14 @@ class MainDashboardViewModel @JvmOverloads constructor(
         )
     }
 
+    fun resetSessionState() {
+        _uiState.value = createInitialState()
+    }
+
     fun setCurrentUser(user: String?) {
         _uiState.update { state ->
             val isGuest = user == null || user.equals("Invitado", ignoreCase = true)
-            val activeUser = if (isGuest) "Invitado" else user.toString()
+            val activeUser = if (isGuest) "Invitado" else user.toString().trim()
             val displayHandle = if (isGuest) "@invitado" else "@${activeUser.substringBefore("@")}"
             recomputeDerivedState(
                 state.copy(
@@ -160,7 +166,7 @@ class MainDashboardViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(selectedGroupId = group?.id) }
     }
 
-    fun uploadDocument(document: StudyDocument) {
+    fun uploadDocument(document: StudyDocument, autoSync: Boolean = false) {
         val current = _uiState.value
         val docWithUploader = document.copy(
             uploader = current.displayHandle,
@@ -176,6 +182,9 @@ class MainDashboardViewModel @JvmOverloads constructor(
             )
         }
         _snackbarMessages.tryEmit("Documento guardado correctamente")
+        if (autoSync && !current.isGuest) {
+            syncDocuments(silent = true)
+        }
     }
 
     fun createForumPost(post: ForumPost) {
@@ -203,15 +212,20 @@ class MainDashboardViewModel @JvmOverloads constructor(
     }
 
     fun toggleTutoringEnrollment(session: TutoringSession) {
-        val (updatedList, updatedItem) = documentRepository.toggleTutoringEnrollment(session.id)
-        _uiState.update { it.copy(tutorships = updatedList) }
-        if (updatedItem != null) {
-            val message = if (updatedItem.isEnrolled) {
-                "Inscrito en tutoría de ${updatedItem.subject}"
-            } else {
-                "Cancelada inscripción de ${updatedItem.subject}"
-            }
-            _snackbarMessages.tryEmit(message)
+        val handle = _uiState.value.displayHandle
+        val result = documentRepository.toggleTutoringEnrollment(session.id, handle)
+        _uiState.update { state ->
+            recomputeDerivedState(state.copy(tutorships = result.sessions))
+        }
+        val subject = result.updatedSession?.subject ?: session.subject
+        when (result.status) {
+            TutoringEnrollmentStatus.ENROLLED ->
+                _snackbarMessages.tryEmit("Inscrito en tutoría de $subject")
+            TutoringEnrollmentStatus.CANCELLED ->
+                _snackbarMessages.tryEmit("Cancelada inscripción de $subject")
+            TutoringEnrollmentStatus.FULL ->
+                _snackbarMessages.tryEmit("La tutoría de $subject ya no tiene cupo disponible")
+            TutoringEnrollmentStatus.NOT_FOUND -> Unit
         }
     }
 
@@ -225,10 +239,12 @@ class MainDashboardViewModel @JvmOverloads constructor(
             coordinationMessages = listOf("$handle: ¡Grupo creado! Coordinemos temas y enlaces aquí.")
         )
         val updatedGroups = documentRepository.addEtsGroup(normalizedGroup)
-        _uiState.update {
-            it.copy(
-                etsGroups = updatedGroups,
-                showCreateEtsGroupDialog = false
+        _uiState.update { state ->
+            recomputeDerivedState(
+                state.copy(
+                    etsGroups = updatedGroups,
+                    showCreateEtsGroupDialog = false
+                )
             )
         }
         _snackbarMessages.tryEmit("¡Grupo de estudio ETS creado con éxito!")
@@ -236,10 +252,19 @@ class MainDashboardViewModel @JvmOverloads constructor(
 
     fun joinEtsGroup(group: EtsStudyGroup) {
         val handle = _uiState.value.displayHandle
-        val (updatedGroups, joinedGroup) = documentRepository.joinEtsGroup(group.id, handle)
-        _uiState.update { it.copy(etsGroups = updatedGroups) }
-        if (joinedGroup != null) {
-            _snackbarMessages.tryEmit("Te has unido al grupo ${joinedGroup.name}")
+        val result = documentRepository.joinEtsGroup(group.id, handle)
+        _uiState.update { state ->
+            recomputeDerivedState(state.copy(etsGroups = result.groups))
+        }
+        val targetGroup = result.updatedGroup ?: group
+        when (result.status) {
+            JoinEtsGroupStatus.JOINED ->
+                _snackbarMessages.tryEmit("Te has unido al grupo ${targetGroup.name}")
+            JoinEtsGroupStatus.FULL ->
+                _snackbarMessages.tryEmit("El grupo ${targetGroup.name} ha alcanzado su cupo máximo (${targetGroup.maxMembers})")
+            JoinEtsGroupStatus.ALREADY_MEMBER ->
+                _snackbarMessages.tryEmit("Ya formas parte del grupo ${targetGroup.name}")
+            JoinEtsGroupStatus.NOT_FOUND -> Unit
         }
     }
 
@@ -248,50 +273,79 @@ class MainDashboardViewModel @JvmOverloads constructor(
         if (cleanMessage.isEmpty()) return
         val handle = _uiState.value.displayHandle
         val updatedGroups = documentRepository.addEtsCoordinationMessage(groupId, "$handle: $cleanMessage")
-        _uiState.update { it.copy(etsGroups = updatedGroups) }
+        _uiState.update { state ->
+            recomputeDerivedState(state.copy(etsGroups = updatedGroups))
+        }
     }
 
     fun toggleEtsAttendance(groupId: Long) {
         val handle = _uiState.value.displayHandle
         val updatedGroups = documentRepository.toggleEtsAttendance(groupId, handle)
-        _uiState.update { it.copy(etsGroups = updatedGroups) }
+        _uiState.update { state ->
+            recomputeDerivedState(state.copy(etsGroups = updatedGroups))
+        }
     }
 
-    fun syncDocuments() {
+    fun syncDocuments(silent: Boolean = false) {
         if (_uiState.value.isRefreshing) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
-            _snackbarMessages.emit("Sincronizando información con la nube...")
+            if (!silent) {
+                _snackbarMessages.emit("Sincronizando información con la nube...")
+            }
             try {
-                val syncedDocs = documentRepository.syncDocuments()
+                val snapshot = documentRepository.syncAll()
                 _uiState.update { state ->
                     recomputeDerivedState(
                         state.copy(
-                            documents = syncedDocs,
+                            documents = snapshot.documents,
+                            forumPosts = snapshot.forumPosts,
+                            tutorships = snapshot.tutorships,
+                            etsGroups = snapshot.etsGroups,
+                            notices = snapshot.notices,
                             isRefreshing = false
                         )
                     )
                 }
-                _snackbarMessages.emit("¡Sincronización completa!")
+                if (!silent) {
+                    _snackbarMessages.emit("¡Sincronización completa!")
+                }
             } catch (e: Exception) {
                 _uiState.update { it.copy(isRefreshing = false) }
-                _snackbarMessages.emit("Error al sincronizar: ${e.localizedMessage ?: "intenta de nuevo"}")
+                if (!silent) {
+                    _snackbarMessages.emit("Error al sincronizar: ${e.localizedMessage ?: "intenta de nuevo"}")
+                }
             }
         }
     }
 
     private fun recomputeDerivedState(state: MainDashboardUiState): MainDashboardUiState {
+        val handle = state.displayHandle
+
+        // Exact handle matching for both guests (@invitado) and authenticated users
         val myDocs = state.documents.filter { doc ->
-            state.isGuest ||
-                doc.uploader.equals(state.displayHandle, ignoreCase = true) ||
-                doc.uploader.contains(state.activeUser, ignoreCase = true)
+            doc.uploader.equals(handle, ignoreCase = true)
         }
         val pendingCount = state.documents.count { !it.isSynced }
 
+        // Derive per-user enrollment and membership flags so state is never leaked across accounts
+        val scopedTutorships = state.tutorships.map { session ->
+            session.copy(
+                isEnrolled = session.enrolledUsers.any { it.equals(handle, ignoreCase = true) }
+            )
+        }
+        val scopedGroups = state.etsGroups.map { group ->
+            group.copy(
+                isJoined = group.members.any { it.equals(handle, ignoreCase = true) }
+            )
+        }
+
         return state.copy(
             myDocuments = myDocs,
-            pendingSyncCount = pendingCount
+            pendingSyncCount = pendingCount,
+            tutorships = scopedTutorships,
+            etsGroups = scopedGroups
         )
     }
 }

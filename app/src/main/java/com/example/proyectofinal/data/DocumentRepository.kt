@@ -8,33 +8,78 @@ import com.example.proyectofinal.model.StudyDocument
 import com.example.proyectofinal.model.TutoringSession
 import kotlinx.coroutines.delay
 
+enum class TutoringEnrollmentStatus {
+    ENROLLED,
+    CANCELLED,
+    FULL,
+    NOT_FOUND
+}
+
+data class TutoringEnrollmentResult(
+    val sessions: List<TutoringSession>,
+    val updatedSession: TutoringSession?,
+    val status: TutoringEnrollmentStatus
+)
+
+enum class JoinEtsGroupStatus {
+    JOINED,
+    ALREADY_MEMBER,
+    FULL,
+    NOT_FOUND
+}
+
+data class JoinEtsGroupResult(
+    val groups: List<EtsStudyGroup>,
+    val updatedGroup: EtsStudyGroup?,
+    val status: JoinEtsGroupStatus
+)
+
+data class DashboardDataSnapshot(
+    val documents: List<StudyDocument>,
+    val forumPosts: List<ForumPost>,
+    val tutorships: List<TutoringSession>,
+    val etsGroups: List<EtsStudyGroup>,
+    val notices: List<NoticeItem>
+)
+
 interface DocumentRepository {
     fun getCareers(): List<CareerItem>
     fun getDocuments(): List<StudyDocument>
     fun addDocument(document: StudyDocument): List<StudyDocument>
     suspend fun syncDocuments(): List<StudyDocument>
 
+    suspend fun syncAll(): DashboardDataSnapshot {
+        val syncedDocs = syncDocuments()
+        return DashboardDataSnapshot(
+            documents = syncedDocs,
+            forumPosts = getForumPosts(),
+            tutorships = getTutorships(),
+            etsGroups = getEtsGroups(),
+            notices = getNotices()
+        )
+    }
+
     fun getForumPosts(): List<ForumPost>
     fun addForumPost(post: ForumPost): List<ForumPost>
     fun addForumComment(postId: Long, comment: String): List<ForumPost>
 
     fun getTutorships(): List<TutoringSession>
-    fun toggleTutoringEnrollment(sessionId: Long): Pair<List<TutoringSession>, TutoringSession?>
+    fun toggleTutoringEnrollment(sessionId: Long, userHandle: String): TutoringEnrollmentResult
 
     fun getEtsGroups(): List<EtsStudyGroup>
     fun addEtsGroup(group: EtsStudyGroup): List<EtsStudyGroup>
-    fun joinEtsGroup(groupId: Long, userHandle: String): Pair<List<EtsStudyGroup>, EtsStudyGroup?>
+    fun joinEtsGroup(groupId: Long, userHandle: String): JoinEtsGroupResult
     fun addEtsCoordinationMessage(groupId: Long, message: String): List<EtsStudyGroup>
     fun toggleEtsAttendance(groupId: Long, userHandle: String): List<EtsStudyGroup>
 
     fun getNotices(): List<NoticeItem>
 }
 
-class InMemoryDocumentRepository(
+open class InMemoryDocumentRepository(
     private val syncDelayMs: Long = 1000L
 ) : DocumentRepository {
 
-    private val careers = listOf(
+    protected val careersStore = listOf(
         CareerItem("AI", "Licenciatura en Administración Industrial", "Escolarizada", "CIENCIAS SOCIALES Y ADMINISTRATIVAS"),
         CareerItem("II", "Ingeniería en Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
         CareerItem("IT", "Ingeniería en Transporte", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
@@ -43,7 +88,7 @@ class InMemoryDocumentRepository(
         CareerItem("CI", "Licenciatura en Ciencias de la Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS")
     )
 
-    private val documents = mutableListOf(
+    protected val documentsStore = mutableListOf(
         StudyDocument(
             id = 1,
             title = "Resumen Unidad 2: Bases de Datos",
@@ -102,7 +147,7 @@ class InMemoryDocumentRepository(
         )
     )
 
-    private val forumPosts = mutableListOf(
+    protected val forumPostsStore = mutableListOf(
         ForumPost(
             id = 1,
             title = "¿Cómo resolver integrales por sustitución trigonométrica?",
@@ -135,7 +180,7 @@ class InMemoryDocumentRepository(
         )
     )
 
-    private val tutorships = mutableListOf(
+    protected val tutorshipsStore = mutableListOf(
         TutoringSession(1, "Dr. Juan Pérez", "Bases de Datos", "Lunes y Miércoles 14:00 - 16:00 hrs", "Lab de Cómputo 3", 15, 8),
         TutoringSession(2, "Dra. María Gómez", "Programación Avanzada", "Martes y Jueves 11:00 - 13:00 hrs", "Aula 204", 12, 10),
         TutoringSession(3, "Ing. Carlos Ruiz", "Cálculo Integral", "Viernes 15:00 - 18:00 hrs", "Cubículo de Asesorías 5", 20, 14),
@@ -143,7 +188,7 @@ class InMemoryDocumentRepository(
         TutoringSession(5, "Dr. Roberto Silva", "Estructuras de Datos", "Miércoles 10:00 - 12:00 hrs", "Lab de Cómputo 1", 10, 6)
     )
 
-    private val etsGroups = mutableListOf(
+    protected val etsGroupsStore = mutableListOf(
         EtsStudyGroup(
             id = 1,
             name = "Repaso Intensivo ETS Cálculo Integral",
@@ -177,7 +222,7 @@ class InMemoryDocumentRepository(
         )
     )
 
-    private val notices = listOf(
+    protected val noticesStore = mutableListOf(
         NoticeItem(
             id = 1,
             title = "Periodo de Exámenes a Título de Suficiencia (ETS)",
@@ -220,109 +265,167 @@ class InMemoryDocumentRepository(
         )
     )
 
-    override fun getCareers(): List<CareerItem> = careers
+    override fun getCareers(): List<CareerItem> = careersStore
 
-    override fun getDocuments(): List<StudyDocument> = documents.toList()
+    override fun getDocuments(): List<StudyDocument> = documentsStore.toList()
 
     override fun addDocument(document: StudyDocument): List<StudyDocument> {
-        val nextId = (documents.maxOfOrNull { it.id } ?: 0L) + 1L
-        documents.add(document.copy(id = nextId))
-        return documents.toList()
+        val nextId = (documentsStore.maxOfOrNull { it.id } ?: 0L) + 1L
+        documentsStore.add(document.copy(id = nextId))
+        return documentsStore.toList()
     }
 
     override suspend fun syncDocuments(): List<StudyDocument> {
         if (syncDelayMs > 0) {
             delay(syncDelayMs)
         }
-        for (i in documents.indices) {
-            documents[i] = documents[i].copy(isSynced = true)
+        for (i in documentsStore.indices) {
+            documentsStore[i] = documentsStore[i].copy(isSynced = true)
         }
-        return documents.toList()
+        return documentsStore.toList()
     }
 
-    override fun getForumPosts(): List<ForumPost> = forumPosts.toList()
+    override fun getForumPosts(): List<ForumPost> = forumPostsStore.toList()
 
     override fun addForumPost(post: ForumPost): List<ForumPost> {
-        val nextId = (forumPosts.maxOfOrNull { it.id } ?: 0L) + 1L
-        forumPosts.add(0, post.copy(id = nextId))
-        return forumPosts.toList()
+        val nextId = (forumPostsStore.maxOfOrNull { it.id } ?: 0L) + 1L
+        forumPostsStore.add(0, post.copy(id = nextId))
+        return forumPostsStore.toList()
     }
 
     override fun addForumComment(postId: Long, comment: String): List<ForumPost> {
-        val index = forumPosts.indexOfFirst { it.id == postId }
+        val index = forumPostsStore.indexOfFirst { it.id == postId }
         if (index != -1) {
-            val current = forumPosts[index]
-            forumPosts[index] = current.copy(comments = current.comments + comment)
+            val current = forumPostsStore[index]
+            forumPostsStore[index] = current.copy(comments = current.comments + comment)
         }
-        return forumPosts.toList()
+        return forumPostsStore.toList()
     }
 
-    override fun getTutorships(): List<TutoringSession> = tutorships.toList()
+    override fun getTutorships(): List<TutoringSession> = tutorshipsStore.toList()
 
-    override fun toggleTutoringEnrollment(sessionId: Long): Pair<List<TutoringSession>, TutoringSession?> {
-        val index = tutorships.indexOfFirst { it.id == sessionId }
-        if (index == -1) return tutorships.toList() to null
-
-        val item = tutorships[index]
-        val updated = if (!item.isEnrolled) {
-            if (item.enrolled >= item.capacity) {
-                item
-            } else {
-                item.copy(enrolled = item.enrolled + 1, isEnrolled = true)
-            }
-        } else {
-            item.copy(enrolled = (item.enrolled - 1).coerceAtLeast(0), isEnrolled = false)
+    override fun toggleTutoringEnrollment(sessionId: Long, userHandle: String): TutoringEnrollmentResult {
+        val index = tutorshipsStore.indexOfFirst { it.id == sessionId }
+        if (index == -1) {
+            return TutoringEnrollmentResult(
+                sessions = tutorshipsStore.toList(),
+                updatedSession = null,
+                status = TutoringEnrollmentStatus.NOT_FOUND
+            )
         }
-        tutorships[index] = updated
-        return tutorships.toList() to updated
+
+        val item = tutorshipsStore[index]
+        val normalizedHandle = userHandle.trim()
+        val alreadyEnrolled = item.enrolledUsers.any { it.equals(normalizedHandle, ignoreCase = true) }
+
+        if (alreadyEnrolled) {
+            val updatedUsers = item.enrolledUsers.filterNot { it.equals(normalizedHandle, ignoreCase = true) }
+            val updated = item.copy(
+                enrolled = (item.enrolled - 1).coerceAtLeast(0),
+                isEnrolled = false,
+                enrolledUsers = updatedUsers
+            )
+            tutorshipsStore[index] = updated
+            return TutoringEnrollmentResult(
+                sessions = tutorshipsStore.toList(),
+                updatedSession = updated,
+                status = TutoringEnrollmentStatus.CANCELLED
+            )
+        }
+
+        if (item.enrolled >= item.capacity) {
+            return TutoringEnrollmentResult(
+                sessions = tutorshipsStore.toList(),
+                updatedSession = item,
+                status = TutoringEnrollmentStatus.FULL
+            )
+        }
+
+        val updated = item.copy(
+            enrolled = item.enrolled + 1,
+            isEnrolled = true,
+            enrolledUsers = item.enrolledUsers + normalizedHandle
+        )
+        tutorshipsStore[index] = updated
+        return TutoringEnrollmentResult(
+            sessions = tutorshipsStore.toList(),
+            updatedSession = updated,
+            status = TutoringEnrollmentStatus.ENROLLED
+        )
     }
 
-    override fun getEtsGroups(): List<EtsStudyGroup> = etsGroups.toList()
+    override fun getEtsGroups(): List<EtsStudyGroup> = etsGroupsStore.toList()
 
     override fun addEtsGroup(group: EtsStudyGroup): List<EtsStudyGroup> {
-        val nextId = (etsGroups.maxOfOrNull { it.id } ?: 0L) + 1L
-        etsGroups.add(0, group.copy(id = nextId))
-        return etsGroups.toList()
+        val nextId = (etsGroupsStore.maxOfOrNull { it.id } ?: 0L) + 1L
+        etsGroupsStore.add(0, group.copy(id = nextId))
+        return etsGroupsStore.toList()
     }
 
-    override fun joinEtsGroup(groupId: Long, userHandle: String): Pair<List<EtsStudyGroup>, EtsStudyGroup?> {
-        val index = etsGroups.indexOfFirst { it.id == groupId }
-        if (index == -1) return etsGroups.toList() to null
-
-        val group = etsGroups[index]
-        if (group.isJoined || group.members.contains(userHandle)) {
-            return etsGroups.toList() to group
+    override fun joinEtsGroup(groupId: Long, userHandle: String): JoinEtsGroupResult {
+        val index = etsGroupsStore.indexOfFirst { it.id == groupId }
+        if (index == -1) {
+            return JoinEtsGroupResult(
+                groups = etsGroupsStore.toList(),
+                updatedGroup = null,
+                status = JoinEtsGroupStatus.NOT_FOUND
+            )
         }
+
+        val group = etsGroupsStore[index]
+        val normalizedHandle = userHandle.trim()
+        if (group.members.any { it.equals(normalizedHandle, ignoreCase = true) }) {
+            return JoinEtsGroupResult(
+                groups = etsGroupsStore.toList(),
+                updatedGroup = group,
+                status = JoinEtsGroupStatus.ALREADY_MEMBER
+            )
+        }
+
+        if (group.members.size >= group.maxMembers) {
+            return JoinEtsGroupResult(
+                groups = etsGroupsStore.toList(),
+                updatedGroup = group,
+                status = JoinEtsGroupStatus.FULL
+            )
+        }
+
         val updated = group.copy(
             isJoined = true,
-            members = group.members + userHandle
+            members = group.members + normalizedHandle
         )
-        etsGroups[index] = updated
-        return etsGroups.toList() to updated
+        etsGroupsStore[index] = updated
+        return JoinEtsGroupResult(
+            groups = etsGroupsStore.toList(),
+            updatedGroup = updated,
+            status = JoinEtsGroupStatus.JOINED
+        )
     }
 
     override fun addEtsCoordinationMessage(groupId: Long, message: String): List<EtsStudyGroup> {
-        val index = etsGroups.indexOfFirst { it.id == groupId }
+        val index = etsGroupsStore.indexOfFirst { it.id == groupId }
         if (index != -1) {
-            val group = etsGroups[index]
-            etsGroups[index] = group.copy(coordinationMessages = group.coordinationMessages + message)
+            val group = etsGroupsStore[index]
+            etsGroupsStore[index] = group.copy(coordinationMessages = group.coordinationMessages + message)
         }
-        return etsGroups.toList()
+        return etsGroupsStore.toList()
     }
 
     override fun toggleEtsAttendance(groupId: Long, userHandle: String): List<EtsStudyGroup> {
-        val index = etsGroups.indexOfFirst { it.id == groupId }
+        val index = etsGroupsStore.indexOfFirst { it.id == groupId }
         if (index != -1) {
-            val group = etsGroups[index]
-            val updatedAttendees = if (group.confirmedAttendees.contains(userHandle)) {
-                group.confirmedAttendees - userHandle
+            val group = etsGroupsStore[index]
+            val normalizedHandle = userHandle.trim()
+            val isConfirmed = group.confirmedAttendees.any { it.equals(normalizedHandle, ignoreCase = true) }
+            val updatedAttendees = if (isConfirmed) {
+                group.confirmedAttendees.filterNot { it.equals(normalizedHandle, ignoreCase = true) }
             } else {
-                group.confirmedAttendees + userHandle
+                group.confirmedAttendees + normalizedHandle
             }
-            etsGroups[index] = group.copy(confirmedAttendees = updatedAttendees)
+            etsGroupsStore[index] = group.copy(confirmedAttendees = updatedAttendees)
         }
-        return etsGroups.toList()
+        return etsGroupsStore.toList()
     }
 
-    override fun getNotices(): List<NoticeItem> = notices
+    override fun getNotices(): List<NoticeItem> = noticesStore.toList()
 }

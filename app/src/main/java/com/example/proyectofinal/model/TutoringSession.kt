@@ -8,5 +8,6 @@ data class TutoringSession(
     val location: String,
     val capacity: Int = 15,
     val enrolled: Int = 5,
-    val isEnrolled: Boolean = false
+    val isEnrolled: Boolean = false,
+    val enrolledUsers: List<String> = emptyList()
 )

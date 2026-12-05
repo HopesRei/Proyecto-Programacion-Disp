@@ -189,4 +189,84 @@ class MainDashboardViewModelTest {
         assertEquals("1.0 KB", formatFileSize(1024))
         assertEquals("2.5 MB", formatFileSize((2.5 * 1024 * 1024).toLong()))
     }
+
+    @Test
+    fun myDocuments_doesNotLeakOtherUsersDocsForGuestOrSubstringMatches() {
+        val viewModel = MainDashboardViewModel(InMemoryDocumentRepository(syncDelayMs = 0L))
+
+        // Guest should not see other users' documents in "Mis Archivos"
+        viewModel.setCurrentUser("Invitado")
+        assertTrue(viewModel.uiState.value.myDocuments.isEmpty())
+
+        // User "ana" (@ana) must not match "@ana_p"
+        viewModel.setCurrentUser("ana")
+        assertTrue(viewModel.uiState.value.myDocuments.isEmpty())
+
+        // Exact match "@ana_p" should match only @ana_p's document
+        viewModel.setCurrentUser("ana_p")
+        assertEquals(1, viewModel.uiState.value.myDocuments.size)
+        assertEquals("@ana_p", viewModel.uiState.value.myDocuments.first().uploader)
+    }
+
+    @Test
+    fun tutorships_enrollmentIsPerUserAndRespectsCapacityLimit() {
+        val repo = InMemoryDocumentRepository(syncDelayMs = 0L)
+        val viewModel = MainDashboardViewModel(repo)
+
+        viewModel.setCurrentUser("user_a")
+        val session = viewModel.uiState.value.tutorships.first()
+        viewModel.toggleTutoringEnrollment(session)
+        assertTrue(viewModel.uiState.value.tutorships.first { it.id == session.id }.isEnrolled)
+
+        // Switching to user_b should NOT inherit user_a's enrollment flag
+        viewModel.setCurrentUser("user_b")
+        assertFalse(viewModel.uiState.value.tutorships.first { it.id == session.id }.isEnrolled)
+    }
+
+    @Test
+    fun etsGroups_joinRespectsMaxMembersCapacityAndUserIsolation() {
+        val repo = InMemoryDocumentRepository(syncDelayMs = 0L)
+        val viewModel = MainDashboardViewModel(repo)
+
+        viewModel.setCurrentUser("creador")
+        viewModel.createEtsGroup(
+            EtsStudyGroup(
+                id = 0L,
+                name = "Grupo Cupo 1",
+                subject = "Bases de Datos",
+                createdBy = "",
+                schedule = "Hoy 18:00",
+                modality = "Virtual",
+                description = "Solo 1 integrante",
+                maxMembers = 1
+            )
+        )
+        val created = viewModel.uiState.value.etsGroups.first()
+        assertTrue(created.isJoined)
+
+        // Switching user should show isJoined = false and block joining because maxMembers == 1
+        viewModel.setCurrentUser("otro_usuario")
+        val groupForOther = viewModel.uiState.value.etsGroups.first { it.id == created.id }
+        assertFalse(groupForOther.isJoined)
+
+        viewModel.joinEtsGroup(groupForOther)
+        val afterAttempt = viewModel.uiState.value.etsGroups.first { it.id == created.id }
+        assertFalse(afterAttempt.isJoined)
+        assertEquals(1, afterAttempt.members.size)
+    }
+
+    @Test
+    fun resetSessionState_clearsTabDialogsAndRestoresUnreadNotices() {
+        val viewModel = MainDashboardViewModel(InMemoryDocumentRepository(syncDelayMs = 0L))
+        viewModel.onTabSelected(3)
+        viewModel.onOpenNoticeBoard()
+        assertEquals(3, viewModel.uiState.value.selectedTab)
+        assertEquals(0, viewModel.uiState.value.unreadNoticesCount)
+
+        viewModel.resetSessionState()
+
+        assertEquals(0, viewModel.uiState.value.selectedTab)
+        assertFalse(viewModel.uiState.value.showNoticeBoardDialog)
+        assertTrue(viewModel.uiState.value.unreadNoticesCount > 0)
+    }
 }

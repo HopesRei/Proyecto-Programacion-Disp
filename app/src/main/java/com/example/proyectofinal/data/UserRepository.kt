@@ -4,13 +4,19 @@ import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 interface UserRepository {
+    fun getCurrentUser(): String? = null
     fun isUsernameTaken(username: String): Boolean
     fun isEmailRegistered(email: String): Boolean
     fun login(
@@ -29,7 +35,20 @@ interface UserRepository {
     fun logout()
 }
 
-class FirebaseUserRepository : UserRepository {
+class FirebaseUserRepository(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+) : UserRepository {
+
+    override fun getCurrentUser(): String? {
+        return try {
+            val user = Firebase.auth.currentUser ?: return null
+            user.displayName?.takeIf { it.isNotBlank() }
+                ?: user.email?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error consultando sesión actual", e)
+            null
+        }
+    }
 
     override fun isUsernameTaken(username: String): Boolean {
         return LocalUserDataSource.isUsernameTaken(username)
@@ -48,116 +67,82 @@ class FirebaseUserRepository : UserRepository {
         val cleanId = identifier.trim()
         val cleanIdLower = cleanId.lowercase()
 
-        // Local check first (admin/quick fallback)
+        // Local check fallback (for offline cached/demo accounts)
         if (LocalUserDataSource.validateLogin(cleanIdLower, password)) {
             onSuccess(cleanId)
             return
         }
 
-        val db = Firebase.firestore
-        db.collection("users")
-            .whereEqualTo("email", cleanIdLower)
-            .get()
-            .addOnSuccessListener { querySnapshot ->
-                if (!querySnapshot.isEmpty) {
-                    val userDoc = querySnapshot.documents[0]
-                    if (authenticateFromDoc(userDoc, password, onSuccess, onError)) {
-                        return@addOnSuccessListener
-                    }
-                }
-
-                // Search by normalized username first
-                db.collection("users")
-                    .whereEqualTo("usernameLower", cleanIdLower)
-                    .get()
-                    .addOnSuccessListener { lowerSnapshot ->
-                        if (!lowerSnapshot.isEmpty) {
-                            val userDoc = lowerSnapshot.documents[0]
-                            if (authenticateFromDoc(userDoc, password, onSuccess, onError)) {
-                                return@addOnSuccessListener
-                            }
-                        }
-
-                        // Fallback for legacy documents without usernameLower
-                        db.collection("users")
-                            .whereEqualTo("username", cleanId)
-                            .get()
-                            .addOnSuccessListener { usernameSnapshot ->
-                                if (!usernameSnapshot.isEmpty) {
-                                    val userDoc = usernameSnapshot.documents[0]
-                                    if (authenticateFromDoc(userDoc, password, onSuccess, onError)) {
-                                        return@addOnSuccessListener
-                                    }
-                                }
-
-                                // Try Firebase Auth directly if identifier is an email
-                                signInWithFirebaseAuth(cleanIdLower, password, cleanId, onSuccess, onError)
-                            }
-                            .addOnFailureListener {
-                                onError("Usuario/Correo o contraseña incorrectos")
-                            }
-                    }
-                    .addOnFailureListener {
-                        onError("Usuario/Correo o contraseña incorrectos")
-                    }
-            }
-            .addOnFailureListener { e ->
-                Log.e("FirebaseUserRepository", "Error Firestore query", e)
-                onError("Error al conectar con la base de datos")
-            }
-    }
-
-    private fun authenticateFromDoc(
-        userDoc: DocumentSnapshot,
-        password: String,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    ): Boolean {
-        val storedPass = userDoc.getString("password")
-        val storedEmail = userDoc.getString("email")?.trim()?.lowercase().orEmpty()
-        val username = userDoc.getString("username") ?: storedEmail
-
-        if (storedPass == password) {
-            LocalUserDataSource.cacheAuthenticatedUser(username, storedEmail, password)
-            if (storedEmail.isNotEmpty()) {
-                // Keep Firebase Auth session in sync when possible
-                Firebase.auth.signInWithEmailAndPassword(storedEmail, password)
-                    .addOnCompleteListener {
-                        onSuccess(username)
-                    }
-            } else {
-                onSuccess(username)
-            }
-            return true
-        }
-
-        if (storedEmail.isNotEmpty()) {
-            signInWithFirebaseAuth(storedEmail, password, username, onSuccess, onError)
-            return true
-        }
-
-        return false
-    }
-
-    private fun signInWithFirebaseAuth(
-        email: String,
-        password: String,
-        fallbackUsername: String,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        try {
-            Firebase.auth.signInWithEmailAndPassword(email, password)
-                .addOnSuccessListener { authResult ->
-                    val displayName = authResult.user?.displayName?.takeIf { it.isNotBlank() } ?: fallbackUsername
-                    LocalUserDataSource.cacheAuthenticatedUser(displayName, email, password)
-                    onSuccess(displayName)
-                }
-                .addOnFailureListener {
+        scope.launch {
+            try {
+                val resolvedEmail = resolveEmailForLogin(cleanIdLower)
+                if (resolvedEmail.isNullOrBlank()) {
                     onError("Usuario/Correo o contraseña incorrectos")
+                    return@launch
                 }
+
+                val authResult = Firebase.auth
+                    .signInWithEmailAndPassword(resolvedEmail, password)
+                    .await()
+
+                val firebaseUser = authResult.user
+                val username = fetchAuthenticatedUsername(
+                    uid = firebaseUser?.uid,
+                    fallback = firebaseUser?.displayName?.takeIf { it.isNotBlank() } ?: cleanId
+                )
+
+                LocalUserDataSource.cacheAuthenticatedUser(username, resolvedEmail, password)
+                onSuccess(username)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error en login", e)
+                val message = when (e) {
+                    is FirebaseNetworkException -> "Sin conexión a internet. Intenta de nuevo."
+                    is FirebaseAuthInvalidCredentialsException,
+                    is FirebaseAuthInvalidUserException -> "Usuario/Correo o contraseña incorrectos"
+                    else -> "Usuario/Correo o contraseña incorrectos"
+                }
+                onError(message)
+            }
+        }
+    }
+
+    /**
+     * Resolves an identifier to an email without querying the private `users` collection.
+     * - If the identifier is already an email, returns it directly.
+     * - Otherwise, looks up the minimal public `usernames/{usernameLower}` document.
+     */
+    private suspend fun resolveEmailForLogin(cleanIdLower: String): String? {
+        if (cleanIdLower.contains("@")) {
+            return cleanIdLower
+        }
+        val usernameDoc = Firebase.firestore
+            .collection(COLLECTION_USERNAMES)
+            .document(cleanIdLower)
+            .get()
+            .await()
+
+        return if (usernameDoc.exists()) {
+            usernameDoc.getString("email")?.trim()?.lowercase()
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Reads the user's own profile document after Firebase Auth has succeeded.
+     */
+    private suspend fun fetchAuthenticatedUsername(uid: String?, fallback: String): String {
+        if (uid.isNullOrBlank()) return fallback
+        return try {
+            val profileDoc = Firebase.firestore
+                .collection(COLLECTION_USERS)
+                .document(uid)
+                .get()
+                .await()
+            profileDoc.getString("username")?.takeIf { it.isNotBlank() } ?: fallback
         } catch (e: Exception) {
-            onError("Usuario/Correo o contraseña incorrectos")
+            Log.w(TAG, "No se pudo leer perfil del usuario autenticado, usando fallback", e)
+            fallback
         }
     }
 
@@ -181,117 +166,81 @@ class FirebaseUserRepository : UserRepository {
             return
         }
 
-        val db = Firebase.firestore
-
-        // 1. Validate duplicates against Firestore before creating the account
-        db.collection("users")
-            .whereEqualTo("email", cleanEmail)
-            .get()
-            .addOnSuccessListener { emailSnapshot ->
-                if (!emailSnapshot.isEmpty) {
-                    onError("El correo ya está registrado")
-                    return@addOnSuccessListener
-                }
-
-                db.collection("users")
-                    .whereEqualTo("usernameLower", cleanUsernameLower)
+        scope.launch {
+            val db = Firebase.firestore
+            try {
+                // 1. Validate username uniqueness against minimal public `usernames` collection
+                val usernameDoc = db.collection(COLLECTION_USERNAMES)
+                    .document(cleanUsernameLower)
                     .get()
-                    .addOnSuccessListener { usernameLowerSnapshot ->
-                        if (!usernameLowerSnapshot.isEmpty) {
-                            onError("Nombre no disponible / Nombre ya en uso")
-                            return@addOnSuccessListener
-                        }
+                    .await()
 
-                        // Legacy check for documents without usernameLower
-                        db.collection("users")
-                            .whereEqualTo("username", cleanUsername)
-                            .get()
-                            .addOnSuccessListener { legacyUsernameSnapshot ->
-                                if (!legacyUsernameSnapshot.isEmpty) {
-                                    onError("Nombre no disponible / Nombre ya en uso")
-                                    return@addOnSuccessListener
-                                }
-
-                                // 2. Create user in Firebase Auth and persist profile in Firestore
-                                createFirebaseAuthAndProfile(
-                                    cleanUsername = cleanUsername,
-                                    cleanUsernameLower = cleanUsernameLower,
-                                    cleanEmail = cleanEmail,
-                                    password = password,
-                                    onSuccess = onSuccess,
-                                    onError = onError
-                                )
-                            }
-                            .addOnFailureListener { e ->
-                                Log.e("FirebaseUserRepository", "Error validando usuario en Firestore", e)
-                                onError("Error al conectar con la base de datos. Verifica tu conexión.")
-                            }
-                    }
-                    .addOnFailureListener { e ->
-                        Log.e("FirebaseUserRepository", "Error validando usuario en Firestore", e)
-                        onError("Error al conectar con la base de datos. Verifica tu conexión.")
-                    }
-            }
-            .addOnFailureListener { e ->
-                Log.e("FirebaseUserRepository", "Error validando correo en Firestore", e)
-                onError("Error al conectar con la base de datos. Verifica tu conexión.")
-            }
-    }
-
-    private fun createFirebaseAuthAndProfile(
-        cleanUsername: String,
-        cleanUsernameLower: String,
-        cleanEmail: String,
-        password: String,
-        onSuccess: (String) -> Unit,
-        onError: (String) -> Unit
-    ) {
-        val db = Firebase.firestore
-        try {
-            Firebase.auth.createUserWithEmailAndPassword(cleanEmail, password)
-                .addOnSuccessListener { authResult ->
-                    val firebaseUser = authResult.user
-                    val uid = firebaseUser?.uid
-                    if (uid == null) {
-                        onError("No se pudo crear el usuario en autenticación")
-                        return@addOnSuccessListener
-                    }
-
-                    val userData = hashMapOf<String, Any>(
-                        "uid" to uid,
-                        "username" to cleanUsername,
-                        "usernameLower" to cleanUsernameLower,
-                        "email" to cleanEmail,
-                        "password" to password,
-                        "createdAt" to System.currentTimeMillis()
-                    )
-
-                    db.collection("users").document(uid).set(userData)
-                        .addOnSuccessListener {
-                            LocalUserDataSource.registerUser(cleanUsername, cleanEmail, password)
-                            onSuccess(cleanUsername)
-                        }
-                        .addOnFailureListener { e ->
-                            Log.e("FirebaseUserRepository", "Error guardando perfil en Firestore", e)
-                            // Roll back Auth account to avoid orphaned credentials
-                            firebaseUser.delete()
-                            onError("Error al guardar el perfil en la base de datos")
-                        }
+                if (usernameDoc.exists()) {
+                    onError("Nombre no disponible / Nombre ya en uso")
+                    return@launch
                 }
-                .addOnFailureListener { e ->
-                    Log.e("FirebaseUserRepository", "Error en Firebase Auth al registrar", e)
-                    val message = when (e) {
-                        is FirebaseAuthUserCollisionException -> "El correo ya está registrado"
-                        is FirebaseAuthWeakPasswordException -> "La contraseña es demasiado débil"
-                        is FirebaseAuthInvalidCredentialsException -> "Formato de correo inválido"
-                        is FirebaseNetworkException -> "Sin conexión a internet. Intenta de nuevo."
-                        else -> "Error al registrar cuenta: ${e.localizedMessage ?: "intenta de nuevo"}"
-                    }
-                    onError(message)
+
+                // 2. Create account in Firebase Auth (validates email uniqueness atomically)
+                val authResult = Firebase.auth
+                    .createUserWithEmailAndPassword(cleanEmail, password)
+                    .await()
+
+                val firebaseUser = authResult.user
+                val uid = firebaseUser?.uid
+                if (uid == null) {
+                    onError("No se pudo crear el usuario en autenticación")
+                    return@launch
                 }
-        } catch (e: Exception) {
-            Log.e("FirebaseUserRepository", "Excepción al registrar usuario", e)
-            onError("Error al registrar cuenta: ${e.localizedMessage ?: "intenta de nuevo"}")
+
+                // 3. Persist displayName in Firebase Auth profile for fast session restoration
+                try {
+                    val profileUpdates = userProfileChangeRequest {
+                        displayName = cleanUsername
+                    }
+                    firebaseUser.updateProfile(profileUpdates).await()
+                } catch (e: Exception) {
+                    Log.w(TAG, "No se pudo actualizar displayName en FirebaseAuth", e)
+                }
+
+                // 4. Persist private profile (without password) and minimal username lookup in a batch
+                val userData = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "username" to cleanUsername,
+                    "usernameLower" to cleanUsernameLower,
+                    "email" to cleanEmail,
+                    "createdAt" to System.currentTimeMillis()
+                )
+                val usernameLookup = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "username" to cleanUsername,
+                    "email" to cleanEmail
+                )
+
+                try {
+                    val batch = db.batch()
+                    batch.set(db.collection(COLLECTION_USERS).document(uid), userData)
+                    batch.set(db.collection(COLLECTION_USERNAMES).document(cleanUsernameLower), usernameLookup)
+                    batch.commit().await()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error guardando perfil en Firestore, revirtiendo cuenta Auth", e)
+                    runCatching { firebaseUser.delete().await() }
+                    onError("Error al guardar el perfil en la base de datos")
+                    return@launch
+                }
+
+                LocalUserDataSource.registerUser(cleanUsername, cleanEmail, password)
+                onSuccess(cleanUsername)
+            } catch (e: Exception) {
+                Log.e(TAG, "Error al registrar usuario", e)
+                val message = when (e) {
+                    is FirebaseAuthUserCollisionException -> "El correo ya está registrado"
+                    is FirebaseAuthWeakPasswordException -> "La contraseña es demasiado débil"
+                    is FirebaseAuthInvalidCredentialsException -> "Formato de correo inválido"
+                    is FirebaseNetworkException -> "Sin conexión a internet. Intenta de nuevo."
+                    else -> "Error al registrar cuenta: ${e.localizedMessage ?: "intenta de nuevo"}"
+                }
+                onError(message)
+            }
         }
     }
 
@@ -299,7 +248,13 @@ class FirebaseUserRepository : UserRepository {
         try {
             Firebase.auth.signOut()
         } catch (e: Exception) {
-            Log.e("FirebaseUserRepository", "Error al cerrar sesión en Firebase Auth", e)
+            Log.e(TAG, "Error al cerrar sesión en Firebase Auth", e)
         }
+    }
+
+    companion object {
+        private const val TAG = "FirebaseUserRepository"
+        private const val COLLECTION_USERS = "users"
+        private const val COLLECTION_USERNAMES = "usernames"
     }
 }

@@ -41,57 +41,73 @@ class RegisterViewModel @JvmOverloads constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
-    fun onUsernameChanged(value: String) {
-        _username.value = value
-        _usernameError.value = null
-        _generalError.value = null
-        if (value.isNotBlank() && userRepository.isUsernameTaken(value)) {
-            _usernameError.value = "Nombre no disponible / Nombre ya en uso"
+    private fun validateUsername(value: String): String? {
+        val clean = value.trim()
+        if (clean.isEmpty()) return null
+        return if (userRepository.isUsernameTaken(clean)) {
+            "Nombre no disponible / Nombre ya en uso"
+        } else {
+            null
         }
     }
 
-    fun onEmailChanged(value: String) {
-        _email.value = value
-        _emailError.value = null
-        _generalError.value = null
-        val emailRegex = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$".toRegex()
-        if (value.isNotBlank() && !value.matches(emailRegex)) {
-            _emailError.value = "Formato de correo inválido (ej. usuario@gmail.com)"
-        } else if (value.isNotBlank() && userRepository.isEmailRegistered(value)) {
-            _emailError.value = "El correo ya está registrado"
+    private fun validateEmail(value: String): String? {
+        val clean = value.trim()
+        if (clean.isEmpty()) return null
+        return when {
+            !clean.matches(EMAIL_REGEX) -> "Formato de correo inválido (ej. usuario@gmail.com)"
+            userRepository.isEmailRegistered(clean) -> "El correo ya está registrado"
+            else -> null
         }
     }
 
-    fun onPasswordChanged(value: String) {
-        _password.value = value
-        _passwordError.value = null
-        _generalError.value = null
-
+    private fun validatePassword(value: String): String? {
+        if (value.isBlank()) return null
         val missing = mutableListOf<String>()
         if (value.length < 6) missing.add("mínimo 6 caracteres")
         if (value.length > 25) missing.add("máximo 25 caracteres")
         if (!value.any { it.isUpperCase() }) missing.add("1 mayúscula")
         if (!value.any { it.isDigit() }) missing.add("1 número")
 
-        if (value.isNotBlank() && missing.isNotEmpty()) {
-            _passwordError.value = "Debe contener: ${missing.joinToString(", ")}"
-        }
-
-        if (_confirmPassword.value.isNotBlank() && value != _confirmPassword.value) {
-            _confirmPasswordError.value = "Contraseña no coincide"
+        return if (missing.isNotEmpty()) {
+            "Debe contener: ${missing.joinToString(", ")}"
         } else {
-            _confirmPasswordError.value = null
+            null
         }
+    }
+
+    private fun validateConfirmPassword(password: String, confirmPassword: String): String? {
+        if (confirmPassword.isBlank()) return null
+        return if (confirmPassword != password) {
+            "Contraseña no coincide"
+        } else {
+            null
+        }
+    }
+
+    fun onUsernameChanged(value: String) {
+        _username.value = value
+        _generalError.value = null
+        _usernameError.value = validateUsername(value)
+    }
+
+    fun onEmailChanged(value: String) {
+        _email.value = value
+        _generalError.value = null
+        _emailError.value = validateEmail(value)
+    }
+
+    fun onPasswordChanged(value: String) {
+        _password.value = value
+        _generalError.value = null
+        _passwordError.value = validatePassword(value)
+        _confirmPasswordError.value = validateConfirmPassword(value, _confirmPassword.value)
     }
 
     fun onConfirmPasswordChanged(value: String) {
         _confirmPassword.value = value
-        _confirmPasswordError.value = null
         _generalError.value = null
-
-        if (value.isNotBlank() && value != _password.value) {
-            _confirmPasswordError.value = "Contraseña no coincide"
-        }
+        _confirmPasswordError.value = validateConfirmPassword(_password.value, value)
     }
 
     fun register(onSuccess: (String) -> Unit) {
@@ -105,12 +121,11 @@ class RegisterViewModel @JvmOverloads constructor(
             return
         }
 
-        if (userRepository.isUsernameTaken(user)) {
-            _usernameError.value = "Nombre no disponible / Nombre ya en uso"
-        }
-        if (userRepository.isEmailRegistered(mail)) {
-            _emailError.value = "El correo ya está registrado"
-        }
+        // Re-validate all fields consistently on submit
+        _usernameError.value = validateUsername(user)
+        _emailError.value = validateEmail(mail)
+        _passwordError.value = validatePassword(pass)
+        _confirmPasswordError.value = validateConfirmPassword(pass, confirmPass)
 
         if (_usernameError.value != null || _emailError.value != null || _passwordError.value != null || _confirmPasswordError.value != null) {
             _generalError.value = "Por favor, corrija los errores en el formulario"
@@ -150,5 +165,9 @@ class RegisterViewModel @JvmOverloads constructor(
         _confirmPasswordError.value = null
         _generalError.value = null
         _isLoading.value = false
+    }
+
+    companion object {
+        private val EMAIL_REGEX = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$".toRegex()
     }
 }
