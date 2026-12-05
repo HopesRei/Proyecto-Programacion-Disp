@@ -3,4 +3,7 @@
     <files-path
         name="saved_documents"
         path="documents/" />
+    <cache-path
+        name="cache_documents"
+        path="downloaded_docs/" />
 </paths>

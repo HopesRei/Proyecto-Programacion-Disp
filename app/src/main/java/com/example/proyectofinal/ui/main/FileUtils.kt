@@ -134,8 +134,8 @@ fun compressImageUriToBase64(context: Context, uri: Uri, maxSizeKb: Int = 800): 
 fun decodeBase64ToFile(context: Context, base64Str: String, fileName: String): File? {
     return runCatching {
         val bytes = Base64.decode(base64Str, Base64.DEFAULT)
-        val cacheDir = File(context.cacheDir, "downloaded_docs").apply { mkdirs() }
-        val targetFile = File(cacheDir, fileName)
+        val docsDir = File(context.filesDir, "documents").apply { mkdirs() }
+        val targetFile = File(docsDir, "${System.currentTimeMillis()}_$fileName")
         targetFile.writeBytes(bytes)
         targetFile
     }.getOrNull()
