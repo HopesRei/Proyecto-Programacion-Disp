@@ -1,7 +1,12 @@
 package com.example.proyectofinal.ui.login
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.proyectofinal.data.LocalUserDataSource
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -9,6 +14,10 @@ import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class RegisterViewModel : ViewModel() {
 
@@ -95,7 +104,18 @@ class RegisterViewModel : ViewModel() {
         }
     }
 
-    fun register(onSuccess: (String) -> Unit) {
+    private fun isOnline(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val net = cm?.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun register(context: Context, onSuccess: (String) -> Unit) {
         val user = _username.value.trim()
         val mail = _email.value.trim()
         val pass = _password.value
@@ -112,46 +132,79 @@ class RegisterViewModel : ViewModel() {
         }
 
         _isLoading.value = true
+        _generalError.value = null
 
-        saveUserToDatabase(user, mail, pass, onSuccess)
-    }
+        // 1. Revisar si hay conexión a internet para la nube
+        val hasInternet = isOnline(context)
 
-    private fun saveUserToDatabase(
-        user: String,
-        mail: String,
-        pass: String,
-        onSuccess: (String) -> Unit
-    ) {
-        val db = Firebase.firestore
-        val userData = hashMapOf(
-            "username" to user,
-            "email" to mail,
-            "password" to pass,
-            "createdAt" to System.currentTimeMillis()
-        )
-        val docId = mail.lowercase()
+        if (!hasInternet) {
+            Log.w("RegisterViewModel", "Sin conexión a internet detectada. Guardando localmente.")
+            Toast.makeText(context.applicationContext, "📶 Sin conexión a internet. Registrado en modo offline local.", Toast.LENGTH_LONG).show()
+            LocalUserDataSource.registerUser(user, mail, pass)
+            _isLoading.value = false
+            onSuccess(user)
+            return
+        }
 
-        try {
-            Firebase.auth.createUserWithEmailAndPassword(mail, pass)
-                .addOnCompleteListener { authTask ->
-                    val uid = if (authTask.isSuccessful) authTask.result?.user?.uid ?: docId else docId
-                    userData["uid"] = uid
+        // 2. Si hay internet, intentar registro en nube con tiempo límite (timeout) de 3 segundos para evitar congelar la pantalla
+        viewModelScope.launch {
+            var isSavedInCloud = false
+            try {
+                withTimeoutOrNull(3000L) {
+                    suspendCancellableCoroutine<Unit> { continuation ->
+                        val db = Firebase.firestore
+                        val userData = hashMapOf(
+                            "username" to user,
+                            "email" to mail,
+                            "password" to pass,
+                            "createdAt" to System.currentTimeMillis()
+                        )
+                        val docId = mail.lowercase()
 
-                    db.collection("users").document(uid).set(userData)
-                        .addOnCompleteListener {
-                            LocalUserDataSource.registerUser(user, mail, pass)
-                            _isLoading.value = false
-                            onSuccess(user)
+                        try {
+                            Firebase.auth.createUserWithEmailAndPassword(mail, pass)
+                                .addOnCompleteListener { authTask ->
+                                    val uid = if (authTask.isSuccessful) authTask.result?.user?.uid ?: docId else docId
+                                    userData["uid"] = uid
+
+                                    db.collection("users").document(uid).set(userData)
+                                        .addOnCompleteListener { setTask ->
+                                            isSavedInCloud = setTask.isSuccessful
+                                            if (continuation.isActive) continuation.resume(Unit)
+                                        }
+                                        .addOnFailureListener {
+                                            if (continuation.isActive) continuation.resume(Unit)
+                                        }
+                                }
+                                .addOnFailureListener {
+                                    db.collection("users").document(docId).set(userData)
+                                        .addOnCompleteListener { setTask ->
+                                            isSavedInCloud = setTask.isSuccessful
+                                            if (continuation.isActive) continuation.resume(Unit)
+                                        }
+                                        .addOnFailureListener {
+                                            if (continuation.isActive) continuation.resume(Unit)
+                                        }
+                                }
+                        } catch (e: Exception) {
+                            Log.e("RegisterViewModel", "Excepción al iniciar Firebase Auth", e)
+                            if (continuation.isActive) continuation.resume(Unit)
                         }
+                    }
                 }
-        } catch (e: Exception) {
-            Log.e("RegisterViewModel", "Firebase Auth error, guardando en Firestore directamente", e)
-            db.collection("users").document(docId).set(userData)
-                .addOnCompleteListener {
-                    LocalUserDataSource.registerUser(user, mail, pass)
-                    _isLoading.value = false
-                    onSuccess(user)
+            } catch (e: Exception) {
+                Log.e("RegisterViewModel", "Error durante el registro en nube", e)
+            } finally {
+                // Registro local garantizado y desbloqueo de la UI
+                LocalUserDataSource.registerUser(user, mail, pass)
+                _isLoading.value = false
+                if (isSavedInCloud) {
+                    Toast.makeText(context.applicationContext, "🔥 Registro exitoso en la nube y local", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context.applicationContext, "⚡ Registro completado con éxito", Toast.LENGTH_SHORT).show()
                 }
+                onSuccess(user)
+            }
         }
     }
 }
