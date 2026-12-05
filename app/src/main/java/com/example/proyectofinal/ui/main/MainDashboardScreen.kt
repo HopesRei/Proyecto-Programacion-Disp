@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -20,29 +19,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.proyectofinal.R
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-data class StudyDocument(
-    val id: Long,
-    val title: String,
-    val description: String,
-    val career: String,
-    val subject: String,
-    val professor: String,
-    val uploader: String,
-    val type: String, // "Apuntes", "Exámenes", "Contenido"
-    val timeAgo: String,
-    val isSynced: Boolean
-)
-
-data class CareerItem(
-    val code: String,
-    val name: String,
-    val modality: String,
-    val category: String
-)
+import com.example.proyectofinal.model.StudyDocument
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,53 +29,19 @@ fun MainDashboardScreen(
     currentUser: String?,
     onLogout: () -> Unit,
     onGoToLogin: () -> Unit,
-    onGoToRegister: () -> Unit
+    onGoToRegister: () -> Unit,
+    viewModel: MainDashboardViewModel = viewModel()
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(0) } // 0: Inicio, 1: Carreras, 2: Buscar, 3: Mis archivos, 4: Perfil
-    var selectedCareer by rememberSaveable { mutableStateOf<String?>(null) } // For career detail view
-    var selectedFilterType by rememberSaveable { mutableStateOf("Todo") } // "Todo", "Apuntes", "Exámenes", "Contenido"
-    var showUploadDialog by rememberSaveable { mutableStateOf(false) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
+    val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val careers = listOf(
-        CareerItem("AI", "Licenciatura en Administración Industrial", "Escolarizada", "CIENCIAS SOCIALES Y ADMINISTRATIVAS"),
-        CareerItem("II", "Ingeniería en Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
-        CareerItem("IT", "Ingeniería en Transporte", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
-        CareerItem("IF", "Ingeniería Ferroviaria", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
-        CareerItem("IN", "Ingeniería Industrial", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS"),
-        CareerItem("CI", "Licenciatura en Ciencias de la Informática", "Escolarizada", "INGENIERÍA Y CIENCIAS FÍSICO MATEMÁTICAS")
-    )
-
-    val documents = remember {
-        mutableStateListOf(
-            StudyDocument(1, "Resumen Unidad 2: Bases de Datos", "Bases de Datos - @maria_g", "Ingeniería en Informática", "Bases de Datos", "Dr. Juan Pérez", "@maria_g", "Apuntes", "hace 2 h", true),
-            StudyDocument(2, "Temas del extra de Programación", "Programación Avanzada - @luis_r", "Ingeniería en Informática", "Programación Avanzada", "Dra. María Gómez", "@luis_r", "Exámenes", "hace 5 h", false),
-            StudyDocument(3, "Presentación: Modelo OSI explicado", "Redes de Computadoras - @diego_t", "Ingeniería en Informática", "Redes de Computadoras", "Dr. Carlos Ruiz", "@diego_t", "Contenido", "ayer", true),
-            StudyDocument(4, "Guía de Cálculo Integral resuelta", "Cálculo Integral - @ana_p", "Licenciatura en Ciencias de la Informática", "Cálculo Integral", "Dra. Sofia Lopez", "@ana_p", "Apuntes", "hace 2 d", true),
-            StudyDocument(5, "Reactivos de Estructuras de Datos", "Estructuras de Datos - @karla_m", "Ingeniería en Informática", "Estructuras de Datos", "Dr. Juan Pérez", "@karla_m", "Exámenes", "hace 1 d", true)
-        )
+    LaunchedEffect(currentUser) {
+        viewModel.setCurrentUser(currentUser)
     }
 
-    var title by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var career by rememberSaveable { mutableStateOf("Ingeniería en Informática") }
-    var subject by rememberSaveable { mutableStateOf("Cálculo I") }
-    var professor by rememberSaveable { mutableStateOf("Dr. Juan Pérez") }
-    var docType by rememberSaveable { mutableStateOf("Apuntes") }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-
-    val triggerSync = {
-        coroutineScope.launch {
-            isRefreshing = true
-            snackbarHostState.showSnackbar("Sincronizando con la nube...")
-            delay(1200)
-            for (i in documents.indices) {
-                documents[i] = documents[i].copy(isSynced = true)
-            }
-            isRefreshing = false
-            snackbarHostState.showSnackbar("¡Sincronizado correctamente!")
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
         }
     }
 
@@ -104,21 +49,21 @@ fun MainDashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    if (selectedTab == 1 && selectedCareer != null) {
-                        Text(selectedCareer!!)
+                    if (uiState.selectedTab == 1 && uiState.selectedCareer != null) {
+                        Text(uiState.selectedCareer!!)
                     } else {
                         Text("Repositorio Académico")
                     }
                 },
                 navigationIcon = {
-                    if (selectedTab == 1 && selectedCareer != null) {
-                        IconButton(onClick = { selectedCareer = null }) {
+                    if (uiState.selectedTab == 1 && uiState.selectedCareer != null) {
+                        IconButton(onClick = { viewModel.onCareerSelected(null) }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar")
                         }
                     }
                 },
                 actions = {
-                    IconButton(onClick = { triggerSync() }) {
+                    IconButton(onClick = { viewModel.syncDocuments() }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Sincronizar / Recargar"
@@ -131,26 +76,26 @@ fun MainDashboardScreen(
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0; selectedCareer = null },
+                    selected = uiState.selectedTab == 0,
+                    onClick = { viewModel.onTabSelected(0) },
                     icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Inicio") },
                     label = { Text("Inicio", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1; selectedCareer = null },
+                    selected = uiState.selectedTab == 1,
+                    onClick = { viewModel.onTabSelected(1) },
                     icon = { Icon(painterResource(R.drawable.ic_home), contentDescription = "Carreras") },
                     label = { Text("Carreras", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2; selectedCareer = null },
+                    selected = uiState.selectedTab == 2,
+                    onClick = { viewModel.onTabSelected(2) },
                     icon = { Icon(painterResource(R.drawable.ic_favorite), contentDescription = "Buscar") },
                     label = { Text("Buscar", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3; selectedCareer = null },
+                    selected = uiState.selectedTab == 3,
+                    onClick = { viewModel.onTabSelected(3) },
                     icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Mis archivos") },
                     label = {
                         Text(
@@ -163,8 +108,8 @@ fun MainDashboardScreen(
                     }
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4; selectedCareer = null },
+                    selected = uiState.selectedTab == 4,
+                    onClick = { viewModel.onTabSelected(4) },
                     icon = { Icon(painterResource(R.drawable.ic_account_box), contentDescription = "Perfil") },
                     label = { Text("Perfil", fontSize = 11.sp, textAlign = TextAlign.Center) }
                 )
@@ -172,7 +117,7 @@ fun MainDashboardScreen(
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showUploadDialog = true },
+                onClick = { viewModel.onShowUploadDialog() },
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Subir archivo")
@@ -180,11 +125,11 @@ fun MainDashboardScreen(
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding).fillMaxSize()) {
-            when (selectedTab) {
+            when (uiState.selectedTab) {
                 0 -> {
                     PullToRefreshBox(
-                        isRefreshing = isRefreshing,
-                        onRefresh = { triggerSync() },
+                        isRefreshing = uiState.isRefreshing,
+                        onRefresh = { viewModel.syncDocuments() },
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -194,7 +139,7 @@ fun MainDashboardScreen(
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(documents) { doc ->
+                                items(uiState.documents) { doc ->
                                     DocumentCard(doc)
                                 }
                             }
@@ -202,10 +147,9 @@ fun MainDashboardScreen(
                     }
                 }
                 1 -> {
-                    if (selectedCareer == null) {
+                    if (uiState.selectedCareer == null) {
                         LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            val grouped = careers.groupBy { it.category }
-                            grouped.forEach { (category, itemsList) ->
+                            uiState.groupedCareers.forEach { (category, itemsList) ->
                                 item {
                                     Text(
                                         text = category,
@@ -218,7 +162,7 @@ fun MainDashboardScreen(
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { selectedCareer = careerItem.name },
+                                            .clickable { viewModel.onCareerSelected(careerItem.name) },
                                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                                     ) {
                                         Row(
@@ -250,15 +194,14 @@ fun MainDashboardScreen(
                             Text("Foros de discusión", style = MaterialTheme.typography.titleLarge)
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            val filters = listOf("Todo", "Apuntes", "Exámenes", "Contenido")
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                filters.forEach { filter ->
+                                uiState.filterTypes.forEach { filter ->
                                     FilterChip(
-                                        selected = selectedFilterType == filter,
-                                        onClick = { selectedFilterType = filter },
+                                        selected = uiState.selectedFilterType == filter,
+                                        onClick = { viewModel.onFilterChange(filter) },
                                         label = { Text(filter) }
                                     )
                                 }
@@ -266,18 +209,11 @@ fun MainDashboardScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val careerDocs = documents.filter { it.career.equals(selectedCareer, ignoreCase = true) }
-                            val filteredDocs = if (selectedFilterType == "Todo") {
-                                careerDocs
-                            } else {
-                                careerDocs.filter { it.type.equals(selectedFilterType, ignoreCase = true) }
-                            }
-
-                            if (filteredDocs.isEmpty()) {
+                            if (uiState.careerFilteredDocuments.isEmpty()) {
                                 Text("No hay documentos en esta categoría.")
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(filteredDocs) { doc ->
+                                    items(uiState.careerFilteredDocuments) { doc ->
                                         MockupDocumentCard(doc)
                                     }
                                 }
@@ -290,19 +226,14 @@ fun MainDashboardScreen(
                         Text("Buscar Apuntes y Guías", style = MaterialTheme.typography.headlineSmall)
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
+                            value = uiState.searchQuery,
+                            onValueChange = { viewModel.onSearchQueryChange(it) },
                             label = { Text("Buscar por materia, carrera o título...") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        val filteredDocs = documents.filter {
-                            it.title.contains(searchQuery, ignoreCase = true) ||
-                            it.subject.contains(searchQuery, ignoreCase = true) ||
-                            it.career.contains(searchQuery, ignoreCase = true)
-                        }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(filteredDocs) { doc ->
+                            items(uiState.searchFilteredDocuments) { doc ->
                                 DocumentCard(doc)
                             }
                         }
@@ -317,13 +248,11 @@ fun MainDashboardScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        val activeUser = currentUser ?: "Invitado"
-                        val myDocs = documents.filter { it.uploader.equals(activeUser, ignoreCase = true) || activeUser == "Invitado" }
-                        if (myDocs.isEmpty()) {
+                        if (uiState.myDocuments.isEmpty()) {
                             Text("No has subido ningún archivo aún.")
                         } else {
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(myDocs) { doc ->
+                                items(uiState.myDocuments) { doc ->
                                     DocumentCard(doc)
                                 }
                             }
@@ -331,11 +260,6 @@ fun MainDashboardScreen(
                     }
                 }
                 4 -> {
-                    val isGuest = currentUser == null || currentUser.equals("Invitado", ignoreCase = true)
-                    val displayName = if (isGuest) "Invitado" else currentUser.toString()
-                    val displayHandle = if (isGuest) "@invitado" else "@${currentUser?.substringBefore("@") ?: "usuario"}"
-                    val pendingCount = documents.count { !it.isSynced }
-
                     Box(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         contentAlignment = Alignment.Center
@@ -367,12 +291,12 @@ fun MainDashboardScreen(
                                 Spacer(modifier = Modifier.height(16.dp))
 
                                 Text(
-                                    text = displayName.uppercase(),
+                                    text = uiState.displayName.uppercase(),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = displayHandle,
+                                    text = uiState.displayHandle,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -390,14 +314,14 @@ fun MainDashboardScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
 
                                 Text(
-                                    text = "Registros pendientes de sincronización: $pendingCount",
+                                    text = "Registros pendientes de sincronización: ${uiState.pendingSyncCount}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
                                 Spacer(modifier = Modifier.height(24.dp))
 
-                                if (!isGuest) {
+                                if (!uiState.isGuest) {
                                     Button(
                                         onClick = onLogout,
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -425,45 +349,54 @@ fun MainDashboardScreen(
             }
         }
 
-        if (showUploadDialog) {
+        if (uiState.showUploadDialog) {
             AlertDialog(
-                onDismissRequest = { showUploadDialog = false },
+                onDismissRequest = { viewModel.onDismissUploadDialog() },
                 title = { Text("Subir Apunte o Guía (PDF)") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it },
+                            value = uiState.uploadTitle,
+                            onValueChange = { viewModel.onUploadTitleChange(it) },
                             label = { Text("Título del documento") },
+                            isError = uiState.uploadError != null,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it },
+                            value = uiState.uploadDescription,
+                            onValueChange = { viewModel.onUploadDescriptionChange(it) },
                             label = { Text("Descripción") },
+                            isError = uiState.uploadError != null,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (uiState.uploadError != null) {
+                            Text(
+                                text = uiState.uploadError!!,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         OutlinedTextField(
-                            value = career,
-                            onValueChange = { career = it },
+                            value = uiState.uploadCareer,
+                            onValueChange = { viewModel.onUploadCareerChange(it) },
                             label = { Text("Carrera (ej. Ingeniería en Informática)") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
-                            value = subject,
-                            onValueChange = { subject = it },
+                            value = uiState.uploadSubject,
+                            onValueChange = { viewModel.onUploadSubjectChange(it) },
                             label = { Text("Materia") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
-                            value = professor,
-                            onValueChange = { professor = it },
+                            value = uiState.uploadProfessor,
+                            onValueChange = { viewModel.onUploadProfessorChange(it) },
                             label = { Text("Profesor") },
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
-                            value = docType,
-                            onValueChange = { docType = it },
+                            value = uiState.uploadDocType,
+                            onValueChange = { viewModel.onUploadDocTypeChange(it) },
                             label = { Text("Tipo (Apuntes, Exámenes, Contenido)") },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -471,33 +404,13 @@ fun MainDashboardScreen(
                 },
                 confirmButton = {
                     Button(
-                        onClick = {
-                            if (title.isNotBlank() && description.isNotBlank()) {
-                                documents.add(
-                                    StudyDocument(
-                                        id = (documents.size + 1).toLong(),
-                                        title = title,
-                                        description = description,
-                                        career = career,
-                                        subject = subject,
-                                        professor = professor,
-                                        uploader = currentUser ?: "Invitado",
-                                        type = docType,
-                                        timeAgo = "hace un momento",
-                                        isSynced = false
-                                    )
-                                )
-                                title = ""
-                                description = ""
-                                showUploadDialog = false
-                            }
-                        }
+                        onClick = { viewModel.uploadDocument() }
                     ) {
                         Text("Guardar (Offline)")
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showUploadDialog = false }) {
+                    TextButton(onClick = { viewModel.onDismissUploadDialog() }) {
                         Text("Cancelar")
                     }
                 }

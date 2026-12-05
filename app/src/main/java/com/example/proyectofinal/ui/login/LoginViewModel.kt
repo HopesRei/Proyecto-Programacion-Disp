@@ -1,16 +1,15 @@
 package com.example.proyectofinal.ui.login
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
-import com.example.proyectofinal.data.LocalUserDataSource
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.firestore
+import com.example.proyectofinal.data.FirebaseUserRepository
+import com.example.proyectofinal.data.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class LoginViewModel : ViewModel() {
+class LoginViewModel @JvmOverloads constructor(
+    private val userRepository: UserRepository = FirebaseUserRepository()
+) : ViewModel() {
 
     private val _email = MutableStateFlow("")
     val email: StateFlow<String> = _email.asStateFlow()
@@ -46,75 +45,18 @@ class LoginViewModel : ViewModel() {
         _isLoading.value = true
         _errorMessage.value = null
 
-        val cleanId = currentEmail.lowercase()
-
-        // Local check first (admin/quick fallback)
-        if (LocalUserDataSource.validateLogin(cleanId, currentPassword)) {
-            _isLoading.value = false
-            onSuccess(currentEmail)
-            return
-        }
-
-        val db = Firebase.firestore
-        db.collection("users")
-            .whereEqualTo("email", cleanId)
-            .get()
-            .addOnSuccessListener { querySnapshot ->
-                if (!querySnapshot.isEmpty) {
-                    val userDoc = querySnapshot.documents[0]
-                    val storedPass = userDoc.getString("password")
-                    val username = userDoc.getString("username") ?: currentEmail
-                    if (storedPass == currentPassword) {
-                        LocalUserDataSource.registerUser(username, cleanId, currentPassword)
-                        _isLoading.value = false
-                        onSuccess(username)
-                        return@addOnSuccessListener
-                    }
-                }
-
-                // Search by username
-                db.collection("users")
-                    .whereEqualTo("username", currentEmail)
-                    .get()
-                    .addOnSuccessListener { usernameSnapshot ->
-                        if (!usernameSnapshot.isEmpty) {
-                            val userDoc = usernameSnapshot.documents[0]
-                            val storedPass = userDoc.getString("password")
-                            val username = userDoc.getString("username") ?: currentEmail
-                            if (storedPass == currentPassword) {
-                                LocalUserDataSource.registerUser(username, cleanId, currentPassword)
-                                _isLoading.value = false
-                                onSuccess(username)
-                                return@addOnSuccessListener
-                            }
-                        }
-
-                        // Try Firebase auth if email format
-                        try {
-                            Firebase.auth.signInWithEmailAndPassword(currentEmail, currentPassword)
-                                .addOnSuccessListener { authResult ->
-                                    _isLoading.value = false
-                                    onSuccess(authResult.user?.displayName ?: currentEmail)
-                                }
-                                .addOnFailureListener {
-                                    _isLoading.value = false
-                                    _errorMessage.value = "Usuario/Correo o contraseña incorrectos"
-                                }
-                        } catch (e: Exception) {
-                            _isLoading.value = false
-                            _errorMessage.value = "Usuario/Correo o contraseña incorrectos"
-                        }
-                    }
-                    .addOnFailureListener {
-                        _isLoading.value = false
-                        _errorMessage.value = "Usuario/Correo o contraseña incorrectos"
-                    }
-            }
-            .addOnFailureListener { e ->
-                Log.e("LoginViewModel", "Error Firestore query", e)
+        userRepository.login(
+            identifier = currentEmail,
+            password = currentPassword,
+            onSuccess = { user ->
                 _isLoading.value = false
-                _errorMessage.value = "Error al conectar con la base de datos"
+                onSuccess(user)
+            },
+            onError = { error ->
+                _isLoading.value = false
+                _errorMessage.value = error
             }
+        )
     }
 
     fun loginAsGuest(onGuestSuccess: () -> Unit) {

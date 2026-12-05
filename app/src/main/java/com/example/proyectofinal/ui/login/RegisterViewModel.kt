@@ -1,16 +1,15 @@
 package com.example.proyectofinal.ui.login
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
-import com.example.proyectofinal.data.LocalUserDataSource
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.firestore
+import com.example.proyectofinal.data.FirebaseUserRepository
+import com.example.proyectofinal.data.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class RegisterViewModel : ViewModel() {
+class RegisterViewModel @JvmOverloads constructor(
+    private val userRepository: UserRepository = FirebaseUserRepository()
+) : ViewModel() {
 
     private val _username = MutableStateFlow("")
     val username: StateFlow<String> = _username.asStateFlow()
@@ -46,7 +45,7 @@ class RegisterViewModel : ViewModel() {
         _username.value = value
         _usernameError.value = null
         _generalError.value = null
-        if (value.isNotBlank() && LocalUserDataSource.isUsernameTaken(value)) {
+        if (value.isNotBlank() && userRepository.isUsernameTaken(value)) {
             _usernameError.value = "Nombre no disponible / Nombre ya en uso"
         }
     }
@@ -58,7 +57,7 @@ class RegisterViewModel : ViewModel() {
         val emailRegex = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$".toRegex()
         if (value.isNotBlank() && !value.matches(emailRegex)) {
             _emailError.value = "Formato de correo inválido (ej. usuario@gmail.com)"
-        } else if (value.isNotBlank() && LocalUserDataSource.isEmailRegistered(value)) {
+        } else if (value.isNotBlank() && userRepository.isEmailRegistered(value)) {
             _emailError.value = "El correo ya está registrado"
         }
     }
@@ -113,45 +112,14 @@ class RegisterViewModel : ViewModel() {
 
         _isLoading.value = true
 
-        saveUserToDatabase(user, mail, pass, onSuccess)
-    }
-
-    private fun saveUserToDatabase(
-        user: String,
-        mail: String,
-        pass: String,
-        onSuccess: (String) -> Unit
-    ) {
-        val db = Firebase.firestore
-        val userData = hashMapOf(
-            "username" to user,
-            "email" to mail,
-            "password" to pass,
-            "createdAt" to System.currentTimeMillis()
+        userRepository.register(
+            username = user,
+            email = mail,
+            password = pass,
+            onSuccess = { registeredUser ->
+                _isLoading.value = false
+                onSuccess(registeredUser)
+            }
         )
-        val docId = mail.lowercase()
-
-        try {
-            Firebase.auth.createUserWithEmailAndPassword(mail, pass)
-                .addOnCompleteListener { authTask ->
-                    val uid = if (authTask.isSuccessful) authTask.result?.user?.uid ?: docId else docId
-                    userData["uid"] = uid
-
-                    db.collection("users").document(uid).set(userData)
-                        .addOnCompleteListener {
-                            LocalUserDataSource.registerUser(user, mail, pass)
-                            _isLoading.value = false
-                            onSuccess(user)
-                        }
-                }
-        } catch (e: Exception) {
-            Log.e("RegisterViewModel", "Firebase Auth error, guardando en Firestore directamente", e)
-            db.collection("users").document(docId).set(userData)
-                .addOnCompleteListener {
-                    LocalUserDataSource.registerUser(user, mail, pass)
-                    _isLoading.value = false
-                    onSuccess(user)
-                }
-        }
     }
 }

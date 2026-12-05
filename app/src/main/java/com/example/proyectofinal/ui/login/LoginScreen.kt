@@ -112,7 +112,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             TextButton(
-                onClick = onGuestLogin,
+                onClick = { viewModel.loginAsGuest(onGuestLogin) },
                 enabled = !isLoading
             ) {
                 Text("Continuar como Invitado")
