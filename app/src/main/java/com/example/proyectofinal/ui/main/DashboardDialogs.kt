@@ -1,8 +1,10 @@
 package com.example.proyectofinal.ui.main
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -385,6 +387,9 @@ fun UploadDocumentDialog(
     var selectedFileUri by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileSize by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionDialogTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var permissionDialogMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val careersList = listOf(
         "Ingeniería en Informática",
@@ -436,6 +441,113 @@ fun UploadDocumentDialog(
         }
     }
 
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success: Boolean ->
+        val capturedPath = pendingCameraFilePath
+        pendingCameraFilePath = null
+        if (success && capturedPath != null) {
+            val persisted = persistCapturedPhoto(context, File(capturedPath))
+            if (persisted != null) {
+                selectedFileUri = persisted.uriString
+                selectedFileName = persisted.fileName
+                selectedFileSize = persisted.fileSize
+                Toast.makeText(context, "Foto del apunte capturada correctamente", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "No se pudo guardar la foto capturada", Toast.LENGTH_SHORT).show()
+            }
+        } else if (capturedPath != null) {
+            runCatching { File(capturedPath).delete() }
+        }
+    }
+
+    val launchCameraCapture: () -> Unit = {
+        val target = createCameraCaptureTarget(context)
+        if (target != null) {
+            pendingCameraFilePath = target.file.absolutePath
+            runCatching {
+                cameraLauncher.launch(target.contentUri)
+            }.onFailure {
+                pendingCameraFilePath = null
+                target.file.delete()
+                Toast.makeText(context, "No se encontró una app de cámara disponible", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "No se pudo iniciar la cámara", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            permissionDialogTitle = "Permiso de cámara requerido"
+            permissionDialogMessage = "Necesitamos acceso a la cámara para tomar fotos de tus apuntes y subirlos como material de estudio. Puedes habilitarlo desde los ajustes de la aplicación."
+        }
+    }
+
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            filePickerLauncher.launch(arrayOf("*/*"))
+        } else {
+            permissionDialogTitle = "Permiso de archivos requerido"
+            permissionDialogMessage = "Necesitamos permiso de acceso a los archivos del dispositivo para seleccionar y adjuntar tus documentos académicos. Puedes habilitarlo desde los ajustes de la aplicación."
+        }
+    }
+
+    val requestFileSelection: () -> Unit = {
+        val storagePermission = requiredStoragePermission()
+        if (hasPermission(context, storagePermission)) {
+            filePickerLauncher.launch(arrayOf("*/*"))
+        } else {
+            storagePermissionLauncher.launch(storagePermission)
+        }
+    }
+
+    val requestCameraCapture: () -> Unit = {
+        if (hasPermission(context, Manifest.permission.CAMERA)) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    if (permissionDialogTitle != null && permissionDialogMessage != null) {
+        AlertDialog(
+            onDismissRequest = {
+                permissionDialogTitle = null
+                permissionDialogMessage = null
+            },
+            title = { Text(permissionDialogTitle.orEmpty(), fontWeight = FontWeight.Bold) },
+            text = { Text(permissionDialogMessage.orEmpty()) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        permissionDialogTitle = null
+                        permissionDialogMessage = null
+                        openAppSettings(context)
+                    }
+                ) {
+                    Text("Abrir Ajustes")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        permissionDialogTitle = null
+                        permissionDialogMessage = null
+                    }
+                ) {
+                    Text("Cerrar")
+                }
+            }
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Subir Apunte / Guía Académica", fontWeight = FontWeight.Bold) },
@@ -452,7 +564,7 @@ fun UploadDocumentDialog(
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(
-                            text = "1. Selecciona un Archivo (Obligatorio)",
+                            text = "1. Selecciona un Archivo o Toma Foto (Obligatorio)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = if (selectedFileUri != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.error
@@ -468,28 +580,50 @@ fun UploadDocumentDialog(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Cambiar archivo")
+                                OutlinedButton(
+                                    onClick = requestFileSelection,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Archivo", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = requestCameraCapture,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Cámara", maxLines = 1)
+                                }
                             }
                         } else {
                             Text(
-                                "Debes adjuntar un archivo (PDF, Word, PowerPoint, imagen, etc.) de tu dispositivo antes de ingresar los datos.",
+                                "Adjunta un archivo (PDF, Word, PowerPoint, imagen) de tu dispositivo o toma una foto de tus apuntes con la cámara.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Button(
-                                onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                onClick = requestFileSelection,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.UploadFile, contentDescription = "Adjuntar")
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Seleccionar Archivo")
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = requestCameraCapture,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.PhotoCamera, contentDescription = "Tomar foto")
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Tomar Foto (Cámara)")
                             }
                         }
                     }

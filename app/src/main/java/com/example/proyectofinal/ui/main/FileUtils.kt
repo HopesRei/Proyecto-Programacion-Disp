@@ -1,16 +1,21 @@
 package com.example.proyectofinal.ui.main
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.proyectofinal.data.await
 import com.example.proyectofinal.data.decodeBase64ChunkToStream
@@ -329,4 +334,83 @@ fun downloadDocument(context: Context, doc: StudyDocument) {
         },
         Toast.LENGTH_LONG
     ).show()
+}
+
+data class CameraCaptureTarget(
+    val file: File,
+    val contentUri: Uri
+)
+
+/**
+ * Returns the runtime permission required for reading media/files on the current Android version.
+ */
+fun requiredStoragePermission(): String {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_IMAGES
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+}
+
+fun hasPermission(context: Context, permission: String): Boolean {
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}
+
+fun openAppSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+/**
+ * Creates a temporary JPEG file in `cacheDir/camera_captures/` and exposes it via [FileProvider]
+ * so the system camera app can write the captured photo securely.
+ */
+fun createCameraCaptureTarget(context: Context): CameraCaptureTarget? {
+    return runCatching {
+        val captureDir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+        val photoFile = File(captureDir, "apunte_${System.currentTimeMillis()}.jpg")
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            photoFile
+        )
+        CameraCaptureTarget(file = photoFile, contentUri = contentUri)
+    }.onFailure { e ->
+        Log.e(TAG_FILE_UTILS, "No se pudo preparar el archivo temporal de cámara", e)
+    }.getOrNull()
+}
+
+/**
+ * Moves a captured camera photo from cache into persistent app storage (`filesDir/documents/`)
+ * so it can be uploaded and opened like any other attached study document.
+ */
+fun persistCapturedPhoto(context: Context, photoFile: File): PersistedFileResult? {
+    if (!photoFile.exists() || photoFile.length() <= 0L) {
+        photoFile.delete()
+        return null
+    }
+
+    val displayName = photoFile.name.ifBlank { "apunte_${System.currentTimeMillis()}.jpg" }
+    val docsDir = File(context.filesDir, "documents").apply { mkdirs() }
+    val targetFile = File(docsDir, displayName)
+
+    val persistedFile = runCatching {
+        photoFile.copyTo(targetFile, overwrite = true)
+        photoFile.delete()
+        targetFile
+    }.onFailure { e ->
+        Log.e(TAG_FILE_UTILS, "No se pudo guardar la foto capturada", e)
+        if (targetFile.exists()) targetFile.delete()
+    }.getOrNull() ?: return null
+
+    return PersistedFileResult(
+        uriString = Uri.fromFile(persistedFile).toString(),
+        fileName = displayName,
+        fileSize = formatFileSize(persistedFile.length())
+    )
 }
