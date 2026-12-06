@@ -90,48 +90,6 @@ open class InMemoryDocumentRepository(
 
     protected val documentsStore = mutableListOf(
         StudyDocument(
-            id = 1,
-            title = "Resumen Unidad 2: Bases de Datos",
-            description = "Modelado E-R y SQL - @maria_g",
-            career = "Ingeniería en Informática",
-            subject = "Bases de Datos",
-            professor = "Dr. Juan Pérez",
-            uploader = "@maria_g",
-            type = "Apuntes",
-            timeAgo = "hace 2 h",
-            isSynced = true,
-            fileName = "Resumen_Unidad_2_BD.pdf",
-            fileSize = "2.4 MB"
-        ),
-        StudyDocument(
-            id = 2,
-            title = "Temas del extra de Programación",
-            description = "Programación Avanzada - @luis_r",
-            career = "Ingeniería en Informática",
-            subject = "Programación Avanzada",
-            professor = "Dra. María Gómez",
-            uploader = "@luis_r",
-            type = "Exámenes",
-            timeAgo = "hace 5 h",
-            isSynced = false,
-            fileName = "Guia_Examen_ProgAvanzada.pdf",
-            fileSize = "1.8 MB"
-        ),
-        StudyDocument(
-            id = 3,
-            title = "Presentación: Modelo OSI explicado",
-            description = "Redes de Computadoras - @diego_t",
-            career = "Ingeniería en Informática",
-            subject = "Redes de Computadoras",
-            professor = "Dr. Carlos Ruiz",
-            uploader = "@diego_t",
-            type = "Contenido",
-            timeAgo = "ayer",
-            isSynced = true,
-            fileName = "Modelo_OSI_Explicacion.pdf",
-            fileSize = "3.1 MB"
-        ),
-        StudyDocument(
             id = 4,
             title = "Guía de Cálculo Integral resuelta",
             description = "Integrales por partes - @ana_p",
