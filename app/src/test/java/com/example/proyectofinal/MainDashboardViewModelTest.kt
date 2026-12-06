@@ -64,7 +64,7 @@ class MainDashboardViewModelTest {
         assertEquals(initialCount + 1, updated.documents.size)
         assertEquals(initialPending + 1, updated.pendingSyncCount)
 
-        val uploaded = updated.documents.last()
+        val uploaded = updated.documents.first()
         assertEquals("@carlos", uploaded.uploader)
         assertEquals("content://docs/compiladores.pdf", uploaded.fileUri)
         assertEquals("compiladores.pdf", uploaded.fileName)

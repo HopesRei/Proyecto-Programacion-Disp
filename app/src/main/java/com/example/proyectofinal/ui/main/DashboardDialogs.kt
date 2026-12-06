@@ -318,6 +318,57 @@ fun AppInfoDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AutocompleteDropdown(
+    label: String,
+    selectedValue: String,
+    options: List<String>,
+    onValueChanged: (String) -> Unit,
+    enabled: Boolean
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val filteredOptions = options.filter { it.contains(selectedValue, ignoreCase = true) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded && enabled,
+        onExpandedChange = { if (enabled) expanded = !expanded },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedValue,
+            onValueChange = {
+                onValueChanged(it)
+                expanded = true
+            },
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(),
+            enabled = enabled,
+            singleLine = true
+        )
+
+        if (filteredOptions.isNotEmpty()) {
+            ExposedDropdownMenu(
+                expanded = expanded && enabled,
+                onDismissRequest = { expanded = false }
+            ) {
+                filteredOptions.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option) },
+                        onClick = {
+                            onValueChanged(option)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun UploadDocumentDialog(
     onDismiss: () -> Unit,
@@ -335,6 +386,38 @@ fun UploadDocumentDialog(
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileSize by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileBase64 by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val careersList = listOf(
+        "Ingeniería en Informática",
+        "Licenciatura en Administración Industrial",
+        "Ingeniería en Transporte",
+        "Ingeniería Ferroviaria",
+        "Ingeniería Industrial",
+        "Licenciatura en Ciencias de la Informática"
+    )
+
+    val subjectsList = listOf(
+        "Cálculo Integral",
+        "Cálculo Diferencial",
+        "Álgebra Lineal",
+        "Estructuras de Datos",
+        "Bases de Datos",
+        "Programación Orientada a Objetos",
+        "Física",
+        "Química",
+        "Economía",
+        "Investigación de Operaciones",
+        "Contabilidad",
+        "Redes de Computadoras",
+        "Ingeniería de Software"
+    )
+
+    val isFileLarge = remember(selectedFileSize, selectedFileBase64) {
+        val base64TooBig = (selectedFileBase64?.length ?: 0) > 800_000
+        val isMb = selectedFileSize?.contains("MB", ignoreCase = true) == true
+        val mbValue = selectedFileSize?.filter { it.isDigit() || it == '.' }?.toFloatOrNull() ?: 0f
+        base64TooBig || (isMb && mbValue > 1.0f)
+    }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -354,13 +437,10 @@ fun UploadDocumentDialog(
             val lowerName = persisted.fileName.lowercase(java.util.Locale.US)
             if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png")) {
                 selectedFileBase64 = compressImageUriToBase64(context, uri)
-                if (selectedFileBase64 != null) {
-                    Toast.makeText(context, "Imagen optimizada para Firestore (sin Storage)", Toast.LENGTH_SHORT).show()
-                }
             } else {
                 selectedFileBase64 = null
             }
-            Toast.makeText(context, "Archivo adjuntado: ${persisted.fileName}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Archivo adjuntado correctamente", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -423,13 +503,49 @@ fun UploadDocumentDialog(
                     }
                 }
 
+                if (isFileLarge) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Warning, contentDescription = "Advertencia", tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "⚠️ El archivo seleccionado es pesado (> 1 MB). Te recomendamos adjuntar un archivo más ligero o comprimido.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
                 HorizontalDivider()
 
                 Text("2. Datos del Documento", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Descripción") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
-                OutlinedTextField(value = career, onValueChange = { career = it }, label = { Text("Carrera") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
-                OutlinedTextField(value = subject, onValueChange = { subject = it }, label = { Text("Materia") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
+                
+                AutocompleteDropdown(
+                    label = "Carrera",
+                    selectedValue = career,
+                    options = careersList,
+                    onValueChanged = { career = it },
+                    enabled = selectedFileUri != null
+                )
+
+                AutocompleteDropdown(
+                    label = "Materia",
+                    selectedValue = subject,
+                    options = subjectsList,
+                    onValueChanged = { subject = it },
+                    enabled = selectedFileUri != null
+                )
+
                 OutlinedTextField(value = professor, onValueChange = { professor = it }, label = { Text("Profesor") }, modifier = Modifier.fillMaxWidth(), enabled = selectedFileUri != null)
             }
         },

@@ -267,12 +267,13 @@ open class InMemoryDocumentRepository(
 
     override fun getCareers(): List<CareerItem> = careersStore
 
-    override fun getDocuments(): List<StudyDocument> = documentsStore.toList()
+    override fun getDocuments(): List<StudyDocument> = documentsStore.sortedByDescending { it.id }
 
     override fun addDocument(document: StudyDocument): List<StudyDocument> {
         val nextId = (documentsStore.maxOfOrNull { it.id } ?: 0L) + 1L
-        documentsStore.add(document.copy(id = nextId))
-        return documentsStore.toList()
+        val newDoc = document.copy(id = nextId, timeAgo = "hace un momento")
+        documentsStore.add(0, newDoc)
+        return documentsStore.sortedByDescending { it.id }
     }
 
     override suspend fun syncDocuments(): List<StudyDocument> {

@@ -157,7 +157,7 @@ class FirestoreDocumentRepository(
             documentsStore.forEach { merged[it.id] = it }
             remoteDocs.forEach { merged[it.id] = it }
             documentsStore.clear()
-            documentsStore.addAll(merged.values.sortedBy { it.id })
+            documentsStore.addAll(merged.values.sortedByDescending { it.id })
         }
 
         return documentsStore.toList()
