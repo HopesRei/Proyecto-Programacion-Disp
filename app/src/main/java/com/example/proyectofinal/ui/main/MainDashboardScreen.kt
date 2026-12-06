@@ -34,12 +34,11 @@ fun MainDashboardScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
     LaunchedEffect(sessionVersion, currentUser) {
-        viewModel.resetSessionState()
-        viewModel.setCurrentUser(currentUser)
-        val isGuest = currentUser == null || currentUser.equals("Invitado", ignoreCase = true)
-        if (appSettings.autoSync && !isGuest) {
-            viewModel.syncDocuments(silent = true)
-        }
+        viewModel.bindSession(
+            sessionVersion = sessionVersion,
+            user = currentUser,
+            autoSync = appSettings.autoSync
+        )
     }
 
     LaunchedEffect(viewModel) {

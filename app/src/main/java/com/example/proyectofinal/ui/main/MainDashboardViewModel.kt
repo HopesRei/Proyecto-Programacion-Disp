@@ -77,8 +77,29 @@ class MainDashboardViewModel @JvmOverloads constructor(
         )
     }
 
+    private var appliedSessionVersion: Int? = null
+    private var appliedSessionUser: String? = null
+
     fun resetSessionState() {
         _uiState.value = createInitialState()
+    }
+
+    fun bindSession(
+        sessionVersion: Int,
+        user: String?,
+        autoSync: Boolean = false
+    ) {
+        if (appliedSessionVersion == sessionVersion && appliedSessionUser == user) {
+            return
+        }
+        appliedSessionVersion = sessionVersion
+        appliedSessionUser = user
+        resetSessionState()
+        setCurrentUser(user)
+        val isGuest = user == null || user.equals("Invitado", ignoreCase = true)
+        if (autoSync && !isGuest) {
+            syncDocuments(silent = true)
+        }
     }
 
     fun setCurrentUser(user: String?) {

@@ -269,4 +269,28 @@ class MainDashboardViewModelTest {
         assertFalse(viewModel.uiState.value.showNoticeBoardDialog)
         assertTrue(viewModel.uiState.value.unreadNoticesCount > 0)
     }
+
+    @Test
+    fun bindSession_sameSessionVersionAndUser_preservesOpenDialogsOnRotation() {
+        val viewModel = MainDashboardViewModel(InMemoryDocumentRepository(syncDelayMs = 0L))
+        viewModel.bindSession(sessionVersion = 1, user = "carlos@gmail.com", autoSync = false)
+        viewModel.onTabSelected(2)
+        viewModel.onShowUploadDialog()
+        assertTrue(viewModel.uiState.value.showUploadDocDialog)
+        assertEquals(2, viewModel.uiState.value.selectedTab)
+
+        // Simula recreación de Activity al rotar pantalla (misma sesión y usuario)
+        viewModel.bindSession(sessionVersion = 1, user = "carlos@gmail.com", autoSync = false)
+
+        assertTrue(viewModel.uiState.value.showUploadDocDialog)
+        assertEquals(2, viewModel.uiState.value.selectedTab)
+        assertEquals("@carlos", viewModel.uiState.value.displayHandle)
+
+        // Al cambiar de sesión sí debe reiniciar el estado
+        viewModel.bindSession(sessionVersion = 2, user = "ana@gmail.com", autoSync = false)
+
+        assertFalse(viewModel.uiState.value.showUploadDocDialog)
+        assertEquals(0, viewModel.uiState.value.selectedTab)
+        assertEquals("@ana", viewModel.uiState.value.displayHandle)
+    }
 }
