@@ -13,17 +13,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Firestore-backed implementation of [DocumentRepository] that uses the in-memory seed
- * as an immediate local cache and synchronizes changes with Cloud Firestore when an
- * authenticated Firebase user is active.
+ * as an immediate local cache and synchronizes changes with Cloud Firestore and Firebase Storage
+ * when an authenticated Firebase user is active.
  */
-class FirestoreDocumentRepository(
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+open class FirestoreDocumentRepository(
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val cloudFileStorage: CloudFileStorage = FirebaseCloudFileStorage()
 ) : InMemoryDocumentRepository(syncDelayMs = 0L) {
 
-    private fun isAuthenticated(): Boolean {
+    private val documentSyncMutex = Mutex()
+
+    protected open fun isAuthenticated(): Boolean {
         return try {
             Firebase.auth.currentUser != null
         } catch (e: Exception) {
@@ -33,17 +38,13 @@ class FirestoreDocumentRepository(
 
     override fun addDocument(document: StudyDocument): List<StudyDocument> {
         val updated = super.addDocument(document)
-        val created = updated.lastOrNull()
+        val created = updated.firstOrNull()
         if (created != null && isAuthenticated()) {
             scope.launch {
                 runCatching {
-                    persistDocumentToFirestore(created)
-                    val idx = documentsStore.indexOfFirst { it.id == created.id }
-                    if (idx != -1) {
-                        documentsStore[idx] = documentsStore[idx].copy(isSynced = true)
-                    }
+                    uploadAndPersistDocument(created)
                 }.onFailure { e ->
-                    Log.w(TAG, "No se pudo subir documento ${created.id} a Firestore; quedará pendiente", e)
+                    Log.w(TAG, "No se pudo subir documento ${created.id} a la nube; quedará pendiente", e)
                 }
             }
         }
@@ -139,28 +140,71 @@ class FirestoreDocumentRepository(
 
     override suspend fun syncDocuments(): List<StudyDocument> {
         if (!isAuthenticated()) {
-            return documentsStore.toList()
+            return documentsStore.sortedByDescending { it.id }
         }
 
         val pendingDocs = documentsStore.filter { !it.isSynced }
         for (doc in pendingDocs) {
-            persistDocumentToFirestore(doc)
-            val idx = documentsStore.indexOfFirst { it.id == doc.id }
-            if (idx != -1) {
-                documentsStore[idx] = documentsStore[idx].copy(isSynced = true)
-            }
+            uploadAndPersistDocument(doc)
         }
 
         val remoteDocs = fetchDocumentsFromFirestore()
         if (remoteDocs.isNotEmpty()) {
             val merged = LinkedHashMap<Long, StudyDocument>()
             documentsStore.forEach { merged[it.id] = it }
-            remoteDocs.forEach { merged[it.id] = it }
+            remoteDocs.forEach { remote ->
+                val local = merged[remote.id]
+                val localFileExists = resolveLocalFile(local?.fileUri)?.exists() == true
+                merged[remote.id] = if (local != null && localFileExists && !remote.downloadUrl.isNullOrBlank()) {
+                    remote.copy(fileUri = local.fileUri)
+                } else {
+                    remote
+                }
+            }
             documentsStore.clear()
             documentsStore.addAll(merged.values.sortedByDescending { it.id })
         }
 
-        return documentsStore.toList()
+        return documentsStore.sortedByDescending { it.id }
+    }
+
+    internal suspend fun uploadAndPersistDocument(doc: StudyDocument): StudyDocument {
+        return documentSyncMutex.withLock {
+            val currentIdx = documentsStore.indexOfFirst { it.id == doc.id }
+            val currentDoc = if (currentIdx != -1) documentsStore[currentIdx] else doc
+
+            if (currentDoc.isSynced && (!currentDoc.downloadUrl.isNullOrBlank() || currentDoc.fileUri.isNullOrBlank())) {
+                return@withLock currentDoc
+            }
+
+            val uploadResult = if (currentDoc.downloadUrl.isNullOrBlank()) {
+                cloudFileStorage.uploadFile(currentDoc)
+            } else {
+                CloudFileUploadResult(
+                    downloadUrl = currentDoc.downloadUrl,
+                    storagePath = currentDoc.storagePath.orEmpty()
+                )
+            }
+
+            val docToPersist = if (uploadResult != null) {
+                currentDoc.copy(
+                    downloadUrl = uploadResult.downloadUrl,
+                    storagePath = uploadResult.storagePath,
+                    fileBase64 = null,
+                    isSynced = true
+                )
+            } else {
+                currentDoc.copy(isSynced = true)
+            }
+
+            persistDocumentToFirestore(docToPersist)
+
+            val latestIdx = documentsStore.indexOfFirst { it.id == docToPersist.id }
+            if (latestIdx != -1) {
+                documentsStore[latestIdx] = docToPersist
+            }
+            docToPersist
+        }
     }
 
     override suspend fun syncAll(): DashboardDataSnapshot {
@@ -218,7 +262,7 @@ class FirestoreDocumentRepository(
         )
     }
 
-    private suspend fun persistDocumentToFirestore(doc: StudyDocument) {
+    protected open suspend fun persistDocumentToFirestore(doc: StudyDocument) {
         val data = hashMapOf<String, Any?>(
             "id" to doc.id,
             "title" to doc.title,
@@ -233,7 +277,9 @@ class FirestoreDocumentRepository(
             "fileUri" to doc.fileUri,
             "fileName" to doc.fileName,
             "fileSize" to doc.fileSize,
-            "fileBase64" to doc.fileBase64
+            "fileBase64" to doc.fileBase64,
+            "downloadUrl" to doc.downloadUrl,
+            "storagePath" to doc.storagePath
         )
         Firebase.firestore.collection(COLLECTION_DOCUMENTS)
             .document(doc.id.toString())
@@ -241,7 +287,7 @@ class FirestoreDocumentRepository(
             .await()
     }
 
-    private suspend fun fetchDocumentsFromFirestore(): List<StudyDocument> {
+    protected open suspend fun fetchDocumentsFromFirestore(): List<StudyDocument> {
         val snapshot = Firebase.firestore.collection(COLLECTION_DOCUMENTS).get().await()
         return snapshot.documents.mapNotNull { doc ->
             val id = doc.getLong("id") ?: doc.id.toLongOrNull() ?: return@mapNotNull null
@@ -259,7 +305,9 @@ class FirestoreDocumentRepository(
                 fileUri = doc.getString("fileUri"),
                 fileName = doc.getString("fileName"),
                 fileSize = doc.getString("fileSize"),
-                fileBase64 = doc.getString("fileBase64")
+                fileBase64 = doc.getString("fileBase64"),
+                downloadUrl = doc.getString("downloadUrl"),
+                storagePath = doc.getString("storagePath")
             )
         }
     }

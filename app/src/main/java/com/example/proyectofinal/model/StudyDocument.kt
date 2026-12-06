@@ -14,5 +14,10 @@ data class StudyDocument(
     val fileUri: String? = null,
     val fileName: String? = null,
     val fileSize: String? = null,
-    val fileBase64: String? = null
-)
+    val fileBase64: String? = null,
+    val downloadUrl: String? = null,
+    val storagePath: String? = null
+) {
+    fun hasAttachableFile(): Boolean =
+        !downloadUrl.isNullOrBlank() || !fileBase64.isNullOrBlank() || !fileUri.isNullOrBlank()
+}

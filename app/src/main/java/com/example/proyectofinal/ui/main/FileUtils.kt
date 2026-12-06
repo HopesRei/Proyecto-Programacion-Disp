@@ -12,13 +12,25 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
+import com.example.proyectofinal.data.await
+import com.example.proyectofinal.data.resolveLocalFile
+import com.example.proyectofinal.data.sanitizeStorageFileName
 import com.example.proyectofinal.model.StudyDocument
+import com.google.firebase.Firebase
+import com.google.firebase.storage.storage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URL
 import java.util.Locale
 import kotlin.math.log10
 import kotlin.math.pow
 
 private const val TAG_FILE_UTILS = "FileUtils"
+private val fileDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 fun formatFileSize(bytes: Long): String {
     if (bytes <= 0) return "0 B"
@@ -141,66 +153,171 @@ fun decodeBase64ToFile(context: Context, base64Str: String, fileName: String): F
     }.getOrNull()
 }
 
-fun downloadDocument(context: Context, doc: StudyDocument) {
-    val base64 = doc.fileBase64
-    val fileToOpen = if (!base64.isNullOrBlank()) {
-        decodeBase64ToFile(context, base64, doc.fileName ?: "documento.jpg")
-    } else {
-        null
-    }
+private fun getCachedCloudFile(context: Context, doc: StudyDocument): File {
+    val cacheDir = File(context.cacheDir, "downloaded_docs").apply { mkdirs() }
+    val safeName = sanitizeStorageFileName(doc.fileName ?: "${doc.title}.pdf")
+    return File(cacheDir, "doc_${doc.id}_$safeName")
+}
 
-    val rawUri = if (fileToOpen != null) {
-        Uri.fromFile(fileToOpen).toString()
-    } else {
-        doc.fileUri
-    }
-
-    if (rawUri.isNullOrBlank()) {
-        Toast.makeText(
-            context,
-            "Este documento no tiene un archivo adjunto disponible para abrir.",
-            Toast.LENGTH_LONG
-        ).show()
-        return
-    }
-
+private fun openLocalFile(context: Context, file: File, displayName: String) {
     try {
-        val parsedUri = Uri.parse(rawUri)
-        val (shareableUri, mimeType) = if (parsedUri.scheme == "file" || rawUri.startsWith("/") || fileToOpen != null) {
-            val file = fileToOpen ?: File(parsedUri.path ?: rawUri)
-            if (!file.exists()) {
-                Toast.makeText(
-                    context,
-                    "El archivo \"${doc.fileName ?: doc.title}\" ya no se encuentra disponible.",
-                    Toast.LENGTH_LONG
-                ).show()
-                return
-            }
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-            val ext = file.extension.lowercase(Locale.US)
-            val resolvedMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-            contentUri to resolvedMime
-        } else {
-            val resolvedMime = context.contentResolver.getType(parsedUri) ?: "*/*"
-            parsedUri to resolvedMime
-        }
-
+        val contentUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val ext = file.extension.lowercase(Locale.US)
+        val resolvedMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(shareableUri, mimeType)
+            setDataAndType(contentUri, resolvedMime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(Intent.createChooser(intent, "Abrir archivo"))
+        val chooser = Intent.createChooser(intent, "Abrir archivo").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
     } catch (e: Exception) {
-        Log.e(TAG_FILE_UTILS, "Error abriendo archivo ${doc.fileName ?: doc.title}", e)
+        Log.e(TAG_FILE_UTILS, "Error abriendo archivo $displayName", e)
         Toast.makeText(
             context,
-            "No se pudo abrir \"${doc.fileName ?: doc.title}\". Verifica que tengas una app compatible.",
+            "No se pudo abrir \"$displayName\". Verifica que tengas una app compatible.",
             Toast.LENGTH_LONG
         ).show()
     }
+}
+
+private suspend fun downloadFromCloudToFile(doc: StudyDocument, targetFile: File): File {
+    val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+    if (tempFile.exists()) tempFile.delete()
+
+    try {
+        val downloadedViaStorage = runCatching {
+            val storageRef = when {
+                !doc.storagePath.isNullOrBlank() -> Firebase.storage.reference.child(doc.storagePath)
+                !doc.downloadUrl.isNullOrBlank() -> Firebase.storage.getReferenceFromUrl(doc.downloadUrl)
+                else -> error("Sin referencia de Firebase Storage")
+            }
+            storageRef.getFile(tempFile).await()
+            true
+        }.getOrElse { storageErr ->
+            Log.w(TAG_FILE_UTILS, "Descarga por SDK de Storage falló; intentando por URL directa", storageErr)
+            false
+        }
+
+        if (!downloadedViaStorage) {
+            val url = doc.downloadUrl?.takeIf { it.isNotBlank() }
+                ?: error("No hay URL de descarga disponible para el documento")
+            URL(url).openStream().use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+
+        if (!tempFile.exists() || tempFile.length() == 0L) {
+            error("El archivo descargado está vacío")
+        }
+
+        if (targetFile.exists()) targetFile.delete()
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+        }
+        return targetFile
+    } catch (e: Exception) {
+        if (tempFile.exists()) tempFile.delete()
+        throw e
+    }
+}
+
+fun downloadDocument(context: Context, doc: StudyDocument) {
+    val displayName = doc.fileName ?: doc.title
+
+    // 1. Open local persisted file immediately if present on this device
+    val localFile = resolveLocalFile(doc.fileUri)
+    if (localFile != null && localFile.exists() && localFile.length() > 0L) {
+        openLocalFile(context, localFile, displayName)
+        return
+    }
+
+    // 2. Open cached cloud download if previously downloaded on this device
+    val cachedCloudFile = getCachedCloudFile(context, doc)
+    if (cachedCloudFile.exists() && cachedCloudFile.length() > 0L) {
+        openLocalFile(context, cachedCloudFile, displayName)
+        return
+    }
+
+    // 3. Download from Firebase Storage / cloud downloadUrl
+    if (!doc.downloadUrl.isNullOrBlank() || !doc.storagePath.isNullOrBlank()) {
+        val appContext = context.applicationContext
+        Toast.makeText(
+            context,
+            "Descargando \"$displayName\" desde la nube...",
+            Toast.LENGTH_SHORT
+        ).show()
+
+        fileDownloadScope.launch {
+            runCatching {
+                downloadFromCloudToFile(doc, cachedCloudFile)
+            }.onSuccess { downloadedFile ->
+                withContext(Dispatchers.Main) {
+                    openLocalFile(appContext, downloadedFile, displayName)
+                }
+            }.onFailure { e ->
+                Log.e(TAG_FILE_UTILS, "Error descargando archivo $displayName desde la nube", e)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        appContext,
+                        "No se pudo descargar \"$displayName\". Verifica tu conexión a internet.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+        return
+    }
+
+    // 4. Legacy fallback: decode Base64 if present on older Firestore documents
+    val base64 = doc.fileBase64
+    if (!base64.isNullOrBlank()) {
+        val decoded = decodeBase64ToFile(context, base64, doc.fileName ?: "documento.jpg")
+        if (decoded != null && decoded.exists()) {
+            openLocalFile(context, decoded, displayName)
+            return
+        }
+    }
+
+    // 5. Fallback for content:// URIs
+    val rawUri = doc.fileUri
+    if (!rawUri.isNullOrBlank() && rawUri.startsWith("content://", ignoreCase = true)) {
+        try {
+            val parsedUri = Uri.parse(rawUri)
+            val resolvedMime = context.contentResolver.getType(parsedUri) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(parsedUri, resolvedMime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Abrir archivo"))
+        } catch (e: Exception) {
+            Log.e(TAG_FILE_UTILS, "Error abriendo archivo $displayName", e)
+            Toast.makeText(
+                context,
+                "No se pudo abrir \"$displayName\". Verifica que tengas una app compatible.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        return
+    }
+
+    Toast.makeText(
+        context,
+        if (rawUri.isNullOrBlank()) {
+            "Este documento no tiene un archivo adjunto disponible para abrir."
+        } else {
+            "El archivo \"$displayName\" no se encuentra disponible localmente ni en la nube."
+        },
+        Toast.LENGTH_LONG
+    ).show()
 }

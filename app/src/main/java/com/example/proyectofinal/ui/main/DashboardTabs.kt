@@ -103,7 +103,7 @@ internal fun DocumentAttachmentCard(
                     ) {
                         Icon(Icons.Default.Download, contentDescription = "Abrir", modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (doc.fileUri != null) "Abrir" else "Sin archivo", fontSize = 11.sp)
+                        Text(if (doc.hasAttachableFile()) "Abrir" else "Sin archivo", fontSize = 11.sp)
                     }
                 }
             }

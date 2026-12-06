@@ -385,7 +385,6 @@ fun UploadDocumentDialog(
     var selectedFileUri by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedFileSize by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFileBase64 by rememberSaveable { mutableStateOf<String?>(null) }
 
     val careersList = listOf(
         "Ingeniería en Informática",
@@ -412,11 +411,11 @@ fun UploadDocumentDialog(
         "Ingeniería de Software"
     )
 
-    val isFileLarge = remember(selectedFileSize, selectedFileBase64) {
-        val base64TooBig = (selectedFileBase64?.length ?: 0) > 800_000
+    val isFileLarge = remember(selectedFileSize) {
+        val isGb = selectedFileSize?.contains("GB", ignoreCase = true) == true
         val isMb = selectedFileSize?.contains("MB", ignoreCase = true) == true
-        val mbValue = selectedFileSize?.filter { it.isDigit() || it == '.' }?.toFloatOrNull() ?: 0f
-        base64TooBig || (isMb && mbValue > 1.0f)
+        val numericValue = selectedFileSize?.filter { it.isDigit() || it == '.' }?.toFloatOrNull() ?: 0f
+        isGb || (isMb && numericValue > 20.0f)
     }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -433,13 +432,6 @@ fun UploadDocumentDialog(
             selectedFileUri = persisted.uriString
             selectedFileName = persisted.fileName
             selectedFileSize = persisted.fileSize
-
-            val lowerName = persisted.fileName.lowercase(java.util.Locale.US)
-            if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png")) {
-                selectedFileBase64 = compressImageUriToBase64(context, uri)
-            } else {
-                selectedFileBase64 = null
-            }
             Toast.makeText(context, "Archivo adjuntado correctamente", Toast.LENGTH_SHORT).show()
         }
     }
@@ -486,7 +478,7 @@ fun UploadDocumentDialog(
                             }
                         } else {
                             Text(
-                                "Debes adjuntar un archivo (PDF, examen, imagen) de tu dispositivo antes de ingresar los datos.",
+                                "Debes adjuntar un archivo (PDF, Word, PowerPoint, imagen, etc.) de tu dispositivo antes de ingresar los datos.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -516,7 +508,7 @@ fun UploadDocumentDialog(
                             Icon(Icons.Default.Warning, contentDescription = "Advertencia", tint = MaterialTheme.colorScheme.onErrorContainer)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                "⚠️ El archivo seleccionado es pesado (> 1 MB). Te recomendamos adjuntar un archivo más ligero o comprimido.",
+                                "El archivo seleccionado es muy grande (> 20 MB). La subida a la nube podría tardar más tiempo.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -568,8 +560,7 @@ fun UploadDocumentDialog(
                                 isSynced = false,
                                 fileUri = selectedFileUri,
                                 fileName = selectedFileName ?: "documento.pdf",
-                                fileSize = selectedFileSize ?: "Tamaño desconocido",
-                                fileBase64 = selectedFileBase64
+                                fileSize = selectedFileSize ?: "Tamaño desconocido"
                             )
                         )
                     }
