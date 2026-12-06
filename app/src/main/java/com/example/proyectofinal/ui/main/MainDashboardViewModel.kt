@@ -323,13 +323,13 @@ class MainDashboardViewModel @JvmOverloads constructor(
     private fun recomputeDerivedState(state: MainDashboardUiState): MainDashboardUiState {
         val handle = state.displayHandle
 
-        // Exact handle matching for both guests (@invitado) and authenticated users
+
         val myDocs = state.documents.filter { doc ->
             doc.uploader.equals(handle, ignoreCase = true)
         }
         val pendingCount = state.documents.count { !it.isSynced }
 
-        // Derive per-user enrollment and membership flags so state is never leaked across accounts
+
         val scopedTutorships = state.tutorships.map { session ->
             session.copy(
                 isEnrolled = session.enrolledUsers.any { it.equals(handle, ignoreCase = true) }

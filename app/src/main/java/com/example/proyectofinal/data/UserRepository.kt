@@ -67,7 +67,7 @@ class FirebaseUserRepository(
         val cleanId = identifier.trim()
         val cleanIdLower = cleanId.lowercase()
 
-        // Local check fallback (for offline cached/demo accounts)
+
         if (LocalUserDataSource.validateLogin(cleanIdLower, password)) {
             onSuccess(cleanId)
             return
@@ -106,11 +106,7 @@ class FirebaseUserRepository(
         }
     }
 
-    /**
-     * Resolves an identifier to an email without querying the private `users` collection.
-     * - If the identifier is already an email, returns it directly.
-     * - Otherwise, looks up the minimal public `usernames/{usernameLower}` document.
-     */
+
     private suspend fun resolveEmailForLogin(cleanIdLower: String): String? {
         if (cleanIdLower.contains("@")) {
             return cleanIdLower
@@ -169,7 +165,7 @@ class FirebaseUserRepository(
         scope.launch {
             val db = Firebase.firestore
             try {
-                // 1. Validate username uniqueness against minimal public `usernames` collection
+
                 val usernameDoc = db.collection(COLLECTION_USERNAMES)
                     .document(cleanUsernameLower)
                     .get()
@@ -180,7 +176,7 @@ class FirebaseUserRepository(
                     return@launch
                 }
 
-                // 2. Create account in Firebase Auth (validates email uniqueness atomically)
+
                 val authResult = Firebase.auth
                     .createUserWithEmailAndPassword(cleanEmail, password)
                     .await()
@@ -192,7 +188,7 @@ class FirebaseUserRepository(
                     return@launch
                 }
 
-                // 3. Persist displayName in Firebase Auth profile for fast session restoration
+
                 try {
                     val profileUpdates = userProfileChangeRequest {
                         displayName = cleanUsername
@@ -202,7 +198,7 @@ class FirebaseUserRepository(
                     Log.w(TAG, "No se pudo actualizar displayName en FirebaseAuth", e)
                 }
 
-                // 4. Persist private profile (without password) and minimal username lookup in a batch
+
                 val userData = hashMapOf<String, Any>(
                     "uid" to uid,
                     "username" to cleanUsername,

@@ -100,7 +100,7 @@ private class NoOpFirebaseConnectionRepository : FirebaseConnectionRepository {
 
 class AuthAuditFixesTest {
 
-    // --- Item 2: Register propagates Firebase Auth / Firestore errors ---
+
 
     @Test
     fun register_whenBackendFails_setsGeneralErrorAndDoesNotCallOnSuccess() {
@@ -120,7 +120,7 @@ class AuthAuditFixesTest {
         assertEquals("Error al guardar el perfil en la base de datos", viewModel.generalError.value)
     }
 
-    // --- Item 3: Duplicate validation against remote store (not just RAM) ---
+
 
     @Test
     fun register_whenEmailExistsRemotely_failsWithEmailErrorAndDoesNotCallOnSuccess() {
@@ -158,7 +158,7 @@ class AuthAuditFixesTest {
         assertEquals("Nombre no disponible / Nombre ya en uso", viewModel.usernameError.value)
     }
 
-    // --- Item 4: Case normalization & consistent password handling ---
+
 
     @Test
     fun register_normalizesEmailToLowercase_andDoesNotTrimPassword() {
@@ -201,7 +201,7 @@ class AuthAuditFixesTest {
         assertFalse(LocalUserDataSource.isEmailRegistered(""))
     }
 
-    // --- Item 5: Complete logout & clearing residual form fields ---
+
 
     @Test
     fun mainViewModel_onLogout_callsRepositoryLogoutAndReturnsToLogin() {

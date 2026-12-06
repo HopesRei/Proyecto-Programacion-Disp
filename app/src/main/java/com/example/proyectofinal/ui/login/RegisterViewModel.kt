@@ -121,7 +121,6 @@ class RegisterViewModel @JvmOverloads constructor(
             return
         }
 
-        // Re-validate all fields consistently on submit
         _usernameError.value = validateUsername(user)
         _emailError.value = validateEmail(mail)
         _passwordError.value = validatePassword(pass)

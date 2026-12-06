@@ -243,21 +243,21 @@ private suspend fun downloadFromCloudToFile(doc: StudyDocument, targetFile: File
 fun downloadDocument(context: Context, doc: StudyDocument) {
     val displayName = doc.fileName ?: doc.title
 
-    // 1. Open local persisted file immediately if present on this device
+
     val localFile = resolveLocalFile(doc.fileUri)
     if (localFile != null && localFile.exists() && localFile.length() > 0L) {
         openLocalFile(context, localFile, displayName)
         return
     }
 
-    // 2. Open cached cloud download if previously downloaded on this device
+
     val cachedCloudFile = getCachedCloudFile(context, doc)
     if (cachedCloudFile.exists() && cachedCloudFile.length() > 0L) {
         openLocalFile(context, cachedCloudFile, displayName)
         return
     }
 
-    // 3. Download from Firebase Storage / cloud downloadUrl
+
     if (!doc.downloadUrl.isNullOrBlank() || !doc.storagePath.isNullOrBlank()) {
         val appContext = context.applicationContext
         Toast.makeText(
@@ -287,7 +287,7 @@ fun downloadDocument(context: Context, doc: StudyDocument) {
         return
     }
 
-    // 4. Legacy fallback: decode Base64 if present on older Firestore documents
+
     val base64 = doc.fileBase64
     if (!base64.isNullOrBlank()) {
         val decoded = decodeBase64ToFile(context, base64, doc.fileName ?: "documento.jpg")
@@ -297,7 +297,7 @@ fun downloadDocument(context: Context, doc: StudyDocument) {
         }
     }
 
-    // 5. Fallback for content:// URIs
+
     val rawUri = doc.fileUri
     if (!rawUri.isNullOrBlank() && rawUri.startsWith("content://", ignoreCase = true)) {
         try {
