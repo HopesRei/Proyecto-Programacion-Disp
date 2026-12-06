@@ -24,6 +24,12 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null;
       allow delete: if false;
+
+      // Fragmentos Base64 de archivos adjuntos almacenados en Firestore
+      match /file_chunks/{chunkId} {
+        allow read, create, update: if request.auth != null;
+        allow delete: if false;
+      }
     }
 
     match /forum_posts/{postId} {
