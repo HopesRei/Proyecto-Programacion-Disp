@@ -23,7 +23,7 @@ import kotlinx.coroutines.sync.withLock
  */
 open class FirestoreDocumentRepository(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val cloudFileStorage: CloudFileStorage = FirebaseCloudFileStorage()
+    private val cloudFileStorage: CloudFileStorage = FirestoreChunkFileStorage()
 ) : InMemoryDocumentRepository(syncDelayMs = 0L) {
 
     private val documentSyncMutex = Mutex()

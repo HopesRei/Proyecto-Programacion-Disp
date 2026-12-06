@@ -13,11 +13,14 @@ import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import androidx.core.content.FileProvider
 import com.example.proyectofinal.data.await
+import com.example.proyectofinal.data.decodeBase64ChunkToStream
+import com.example.proyectofinal.data.parseFirestoreChunksPath
 import com.example.proyectofinal.data.resolveLocalFile
 import com.example.proyectofinal.data.sanitizeStorageFileName
 import com.example.proyectofinal.model.StudyDocument
 import com.google.firebase.Firebase
-import com.google.firebase.storage.storage
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -192,22 +195,28 @@ private suspend fun downloadFromCloudToFile(doc: StudyDocument, targetFile: File
     if (tempFile.exists()) tempFile.delete()
 
     try {
-        val downloadedViaStorage = runCatching {
-            val storageRef = when {
-                !doc.storagePath.isNullOrBlank() -> Firebase.storage.reference.child(doc.storagePath)
-                !doc.downloadUrl.isNullOrBlank() -> Firebase.storage.getReferenceFromUrl(doc.downloadUrl)
-                else -> error("Sin referencia de Firebase Storage")
-            }
-            storageRef.getFile(tempFile).await()
-            true
-        }.getOrElse { storageErr ->
-            Log.w(TAG_FILE_UTILS, "Descarga por SDK de Storage falló; intentando por URL directa", storageErr)
-            false
-        }
+        val chunksPath = parseFirestoreChunksPath(doc.storagePath, doc.downloadUrl)
+        if (chunksPath != null) {
+            val snapshot = Firebase.firestore
+                .collection(chunksPath)
+                .orderBy("index", Query.Direction.ASCENDING)
+                .get()
+                .await()
 
-        if (!downloadedViaStorage) {
-            val url = doc.downloadUrl?.takeIf { it.isNotBlank() }
-                ?: error("No hay URL de descarga disponible para el documento")
+            if (snapshot.isEmpty) {
+                error("No se encontraron fragmentos del archivo en la nube")
+            }
+
+            tempFile.outputStream().buffered().use { output ->
+                for (chunkDoc in snapshot.documents) {
+                    val base64Data = chunkDoc.getString("data")
+                        ?: error("Fragmento corrupto en la nube (${chunkDoc.id})")
+                    decodeBase64ChunkToStream(base64Data, output)
+                }
+            }
+        } else {
+            val url = doc.downloadUrl?.takeIf { it.isNotBlank() && (it.startsWith("http://") || it.startsWith("https://")) }
+                ?: error("No hay URL de descarga válida disponible para el documento")
             URL(url).openStream().use { input ->
                 tempFile.outputStream().use { output ->
                     input.copyTo(output)

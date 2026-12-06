@@ -2,14 +2,21 @@ package com.example.proyectofinal
 
 import com.example.proyectofinal.data.CloudFileStorage
 import com.example.proyectofinal.data.CloudFileUploadResult
+import com.example.proyectofinal.data.FIRESTORE_CHUNK_RAW_BYTES
 import com.example.proyectofinal.data.FirestoreDocumentRepository
+import com.example.proyectofinal.data.buildFirestoreChunksPath
+import com.example.proyectofinal.data.buildFirestoreChunksUrl
 import com.example.proyectofinal.data.buildStoragePath
+import com.example.proyectofinal.data.decodeBase64ChunkToStream
+import com.example.proyectofinal.data.parseFirestoreChunksPath
 import com.example.proyectofinal.data.resolveLocalFile
+import com.example.proyectofinal.data.streamFileToBase64Chunks
 import com.example.proyectofinal.model.StudyDocument
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.Random
 
 private class FakeCloudFileStorage(
     var shouldFail: Boolean = false
@@ -262,5 +270,93 @@ class CloudStorageSyncTest {
         assertTrue(fetched.hasAttachableFile())
         // Must NOT re-upload already synced remote document
         assertTrue(fakeStorage.uploadedDocuments.none { it.id == 99L })
+    }
+
+    @Test
+    fun streamFileToBase64Chunks_splitsPdfIntoSub1MbChunksAndReassemblesIdentically() = runBlocking {
+        // ~1.25 MB synthetic PDF binary -> should produce 3 chunks at 512 KB raw each
+        val originalBytes = ByteArray(1_300_000)
+        "%PDF-1.7\n".toByteArray().copyInto(originalBytes)
+        Random(42L).nextBytes(originalBytes.sliceArray(9 until originalBytes.size).also {
+            Random(42L).nextBytes(it)
+            it.copyInto(originalBytes, destinationOffset = 9)
+        })
+
+        val sourcePdf = File.createTempFile("large_notes_", ".pdf")
+        val reassembledPdf = File.createTempFile("reassembled_notes_", ".pdf")
+        try {
+            sourcePdf.writeBytes(originalBytes)
+
+            val storedChunks = mutableListOf<Pair<Int, String>>()
+            val totalChunks = streamFileToBase64Chunks(sourcePdf) { index, base64Data ->
+                storedChunks.add(index to base64Data)
+            }
+
+            assertEquals(3, totalChunks)
+            assertEquals(3, storedChunks.size)
+            assertEquals(listOf(0, 1, 2), storedChunks.map { it.first })
+
+            // Every Base64 chunk must stay well below Firestore's 1 MiB (1,048,576 bytes) limit
+            for ((_, base64Chunk) in storedChunks) {
+                assertTrue(
+                    "Chunk Base64 size ${base64Chunk.length} exceeded 1 MiB",
+                    base64Chunk.length < 1_048_576
+                )
+            }
+
+            reassembledPdf.outputStream().buffered().use { output ->
+                for ((_, base64Chunk) in storedChunks) {
+                    decodeBase64ChunkToStream(base64Chunk, output)
+                }
+            }
+
+            assertArrayEquals(originalBytes, reassembledPdf.readBytes())
+        } finally {
+            sourcePdf.delete()
+            reassembledPdf.delete()
+        }
+    }
+
+    @Test
+    fun firestoreChunksPathHelpers_buildAndParseCorrectly() {
+        val path = buildFirestoreChunksPath(42L)
+        val url = buildFirestoreChunksUrl(42L, 3)
+
+        assertEquals("documents/42/file_chunks", path)
+        assertEquals("firestore://documents/42/file_chunks?chunks=3", url)
+        assertEquals("documents/42/file_chunks", parseFirestoreChunksPath(null, url))
+        assertEquals("documents/42/file_chunks", parseFirestoreChunksPath(path, null))
+        assertNull(parseFirestoreChunksPath("documents/42_guia.pdf", "https://example.com/guia.pdf"))
+    }
+
+    @Test
+    fun streamFileToBase64Chunks_rejectsEmptyAndOversizedFiles() = runBlocking {
+        val emptyFile = File.createTempFile("empty_", ".pdf")
+        val oversizedFile = File.createTempFile("too_big_", ".pdf")
+        try {
+            oversizedFile.writeBytes(ByteArray(FIRESTORE_CHUNK_RAW_BYTES + 100))
+
+            var emptyFailed = false
+            try {
+                streamFileToBase64Chunks(emptyFile) { _, _ -> }
+            } catch (_: IllegalStateException) {
+                emptyFailed = true
+            }
+            assertTrue("Expected empty file to fail", emptyFailed)
+
+            var oversizedFailed = false
+            try {
+                streamFileToBase64Chunks(
+                    file = oversizedFile,
+                    maxFileBytes = FIRESTORE_CHUNK_RAW_BYTES.toLong()
+                ) { _, _ -> }
+            } catch (_: IllegalArgumentException) {
+                oversizedFailed = true
+            }
+            assertTrue("Expected oversized file to fail", oversizedFailed)
+        } finally {
+            emptyFile.delete()
+            oversizedFile.delete()
+        }
     }
 }
